@@ -1,0 +1,52 @@
+name: Roundcheck checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '21 9 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+
+  windows:
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path direct/Cargo.toml --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --manifest-path direct/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --locked --manifest-path direct/Cargo.toml
+      - run: cargo build --release --locked --lib --bin companion --bin roundcheck-desktop
+      - run: cargo build --release --locked --manifest-path direct/Cargo.toml
+      - run: python tests/companion_windows.py
+
+  check:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node check-sources.mjs

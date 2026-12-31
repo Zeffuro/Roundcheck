@@ -1,0 +1,30 @@
+# Roundcheck
+
+A lightweight replay manager for Guilty Gear Strive on Windows.
+
+[**Download for Windows x64**](https://github.com/Zeffuro/Roundcheck/releases/latest), extract the ZIP and run `roundcheck-desktop.exe`.
+
+- **Replays** finds your local saves. Use ↑ and ↓ to select a match, Space to check it, and ← and → to step through both input tracks.
+- **Feedback** shows round results, unused meter and your biggest HP losses. Click an exchange to see what happened just before it.
+- **Usage** counts moves and button presses. Click a move to jump between uses.
+- **Frame log** lets you scrub the recording alongside health, inputs and spacing.
+
+## Getting started
+
+Pick a replay and click your character. You can already review inputs and add notes. For moves, damage and meter, close Strive, enable **Direct DLL** in Settings and click **Play via DLL**. Use **Reuse log** next time.
+
+Direct playback loads a DLL into a separate offline Strive session. It requires the [supported Steam build](src/strive.rs) and leaves the game folder alone. Keep it off for the regular replay menus.
+
+To record, put a recent [FFmpeg](https://ffmpeg.org/download.html) build with `gfxcapture` beside the app. In **Settings → Recording**, choose **Record video**. Try **1080p, 60 fps, High**. Game audio is optional.
+
+[Recording and troubleshooting](COMPANION.md) | [Build and update](DEVELOPMENT.md)
+
+## Credits
+
+Thanks to [ENVYFGC](https://github.com/ENVYFGC) for [GGSTheater](https://github.com/ENVYFGC/GGSTheater) and [StriveLabs](https://github.com/ENVYFGC/StriveLabs). Their replay format and scene setup research made direct playback possible.
+
+- [Afterimage](https://github.com/Soejii/afterimage), [StriveFrameViewer](https://github.com/Sevoii/StriveFrameViewer) and [Spaghetti Lab](https://github.com/TimesUp94/spaghettilab) for replay logging, inputs and character states.
+- [Dustloop](https://www.dustloop.com/w/GGST) and [Strive Plus](https://github.com/WistfulHopes/Guilty-Gear-Strive-Plus) for move references.
+- [Puddle Farm](https://github.com/nemasu/puddle-farm), [ggst-api-rs](https://github.com/xynxynxyn/ggst-api-rs) and [Totsugeki](https://github.com/optix2000/totsugeki) for match history formats.
+
+Unofficial fan project. Guilty Gear and character artwork © ARC SYSTEM WORKS. Optional portraits and minis come from the [official roster](https://www.guiltygear.com/ggst/en/character/) and [Fan Kit](https://www.guiltygear.com/ggst/en/fankit/). [Lucy fan content guidelines](https://www.cdprojektred.com/en/fan-content) | [Notices](NOTICES.txt)

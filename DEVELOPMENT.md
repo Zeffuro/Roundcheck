@@ -1,0 +1,27 @@
+# Building Roundcheck
+
+Use stable Rust for Windows x64 with the MSVC toolchain and Windows SDK.
+
+```powershell
+cargo build --locked --release --lib --bin companion --bin roundcheck-desktop
+cargo build --locked --release --manifest-path direct/Cargo.toml
+Copy-Item direct/target/release/roundcheck-launcher.exe,direct/target/release/roundcheck_direct.dll target/release
+cargo test --locked
+cargo test --locked --manifest-path direct/Cargo.toml
+python tests/companion_windows.py
+```
+
+The optional preview test reads a local MP4 from `ROUNDCHECK_PREVIEW_VIDEO`. Run it with `cargo test --locked --bin roundcheck-desktop seek_and_stop_local_video -- --ignored`.
+
+Run `python scripts/package.py` from the repository root to build the portable Windows ZIP and its SHA-256 checksum under `release`. It includes the optional direct player and dependency notices. FFmpeg is a separate download.
+
+## Game updates
+
+1. Run `node check-sources.mjs` for patch and roster changes. Run `node scripts/check-moves.mjs --gaps` to audit move mappings. Check the [official notes](https://www.guiltygear.com/ggst/en/news/post-category/patch/) and character IDs before changing `src/catalog.rs`. Dustloop lists expire after seven days and optional character art after 30 days.
+2. Keep the Steam build, executable digest and native offsets together in [strive.rs](src/strive.rs). The launcher and companion share the same build check. A new hash alone does not establish compatibility. Verify the scene API, input streams, entity layout and controller fields against the new build before enabling it.
+3. Check save decoding separately in [replay.rs](src/replay.rs) and [replay_loader.rs](src/replay_loader.rs). Confirm the layout of both input tracks, stage, characters and round counter. Retain tests for previous saves.
+4. Test one known offline replay. Compare both loaded inputs, KO frames, HP, meters and move names against gameplay. Test video, audio, cancellation and shutdown before queueing multiple matches. Keep unsupported live builds disabled.
+
+## Offline host
+
+The desktop and direct launcher do not require the optional [host interface](native/roundcheck.h). A developer host uses `roundcheck.dll` to provide one frame per simulation step. Call `rc_poll` while idle, validate the requested slot and hash, then call `rc_frame` for each step. Finish with `rc_finish` using an independent frame count or call `rc_abort` on cancellation. Only this integration supports speed calibration with `companion run --speed auto`.

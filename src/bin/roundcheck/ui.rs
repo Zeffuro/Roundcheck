@@ -1,0 +1,571 @@
+mod batch;
+mod brief;
+mod clipboard;
+mod coach;
+mod draw;
+mod events;
+pub use events::event;
+mod feedback;
+mod files;
+mod filters;
+mod inspector;
+mod observations;
+mod playback;
+mod player;
+mod portraits;
+mod reference;
+mod settings;
+mod settings_view;
+mod storage;
+mod sync;
+mod timeline;
+mod units;
+use timeline::Preferences;
+mod usage;
+mod view;
+
+use super::{library, log, model::*};
+use draw::*;
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    ptr::null_mut,
+    sync::mpsc::{self, Receiver},
+};
+use view::Section;
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    w,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    FullData,
+    Slices,
+    Filter(filters::Key),
+    Storage(bool),
+    Video,
+    TogglePlay,
+    ToggleMask,
+    SettingsPage(bool),
+    Check(usize),
+    CheckAll,
+    CheckVersion,
+    Mode(settings::Mode),
+    ToggleDirect,
+    Encoder(settings::Encoder),
+    Height(settings::Height),
+    Quality(settings::Quality),
+    Fps(settings::Fps),
+    ToggleAudio,
+    CycleOverlay,
+    RecordingFolder,
+    Profile(settings::ProfileAction, usize),
+    CopyFeedback(bool),
+    LoadMatchup,
+    Link(settings::Link),
+    RefreshIcons,
+    Tab(Section),
+    PageUsage(usize, i32),
+    UsageSource(usage::Source),
+    LogJump(u32),
+    Select(usize),
+    Side(usize),
+    Result,
+    Open,
+    Folder,
+    Refresh,
+    Launch,
+    Stop,
+    Seek,
+    Jump(u32),
+    Icons,
+    CycleNotation,
+    Moves(usize, bool),
+    Step(i32),
+    Add,
+    Note(usize),
+    History,
+    Log,
+    Latest,
+    CloseLog,
+    Export,
+    Scroll(i32),
+    Preview,
+}
+type Scan = Receiver<Outcome<(Vec<Slot>, usize, (observations::Index, filters::Facts))>>;
+struct App {
+    player: player::Player,
+    video_times: Vec<f64>,
+    storage: storage::Storage,
+    filters: filters::Filters,
+    facts: filters::Facts,
+    recording_page: bool,
+    batch: batch::Batch,
+    observations: observations::Index,
+    preview: bool,
+    root: Option<PathBuf>,
+    scan: Option<Scan>,
+    slots: Vec<Slot>,
+    selected: usize,
+    first: usize,
+    visible: usize,
+    tab: Section,
+    frame: u32,
+    runs: [Runs; 2],
+    input_error: Option<String>,
+    notes_at: usize,
+    history: Vec<[String; 4]>,
+    history_at: usize,
+    log: Option<log::Log>,
+    log_path: Option<PathBuf>,
+    recording_csv: Option<PathBuf>,
+    options: settings::Options,
+    meter: usage::Meter,
+    sample: usize,
+    status: String,
+    hits: Vec<(Box2, Action)>,
+    hover: (i32, i32),
+    drag: Option<Box2>,
+    pressed: Option<Action>,
+    notation: timeline::Notation,
+    portraits: portraits::Portraits,
+    reference: reference::Reference,
+    playback: playback::Playback,
+    editor: HWND,
+    drafts: std::collections::HashMap<String, Vec<u16>>,
+    font: HFONT,
+    brush: HBRUSH,
+}
+thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
+
+pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
+    let (editor, font, brush) = unsafe {
+        let edit = CreateWindowExW(
+            0,
+            w!("EDIT"),
+            w!(""),
+            WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            null_mut(),
+            null_mut(),
+            std::ptr::null(),
+        );
+        if edit.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let font = CreateFontW(
+            -px(16, dpi(hwnd)),
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            w!("Segoe UI"),
+        );
+        SendMessageW(edit, WM_SETFONT, font as usize, 0);
+        SendMessageW(edit, 0xc5, 600, 0);
+        (edit, font, CreateSolidBrush(color(BG)))
+    };
+    let mut a = App {
+        player: Default::default(),
+        video_times: Vec::new(),
+        storage: storage::Storage::load(),
+        filters: Default::default(),
+        facts: Default::default(),
+        recording_page: false,
+        batch: Default::default(),
+        options: settings::load(),
+        recording_csv: None,
+        log_path: None,
+        observations: Default::default(),
+        preview,
+        root: None,
+        scan: None,
+        slots: vec![],
+        selected: 0,
+        first: 0,
+        visible: 1,
+        tab: Section::Replays,
+        frame: 0,
+        runs: Default::default(),
+        input_error: None,
+        notes_at: 0,
+        history: vec![],
+        history_at: 0,
+        log: None,
+        meter: Default::default(),
+        sample: 0,
+        status: String::new(),
+        hits: vec![],
+        hover: (-1, -1),
+        drag: None,
+        pressed: None,
+        notation: timeline::Notation::load(),
+        portraits: portraits::Portraits::new(hwnd),
+        reference: Default::default(),
+        playback: Default::default(),
+        editor,
+        drafts: Default::default(),
+        font,
+        brush,
+    };
+    if preview {
+        match super::model::preview() {
+            Ok(slots) => {
+                a.slots = slots;
+                a.select(0);
+                a.status = "Synthetic matches    Changes stay in memory".into();
+            }
+            Err(e) => a.status = e,
+        }
+    } else {
+        a.root = local().ok().map(|p| p.join("GGST/Saved/SaveGames"));
+        a.refresh(hwnd);
+    }
+    if let Some(path) = std::env::args_os().skip_while(|v| v != "--log").nth(1)
+        && let Err(e) = a.open_log(path.into())
+    {
+        a.status = e;
+    }
+    APP.with_borrow_mut(|state| *state = Some(a));
+    Ok(())
+}
+
+impl App {
+    fn refresh(&mut self, hwnd: HWND) {
+        if self.scan.is_some() || self.preview {
+            return;
+        }
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.scan = Some(rx);
+        self.status = "Reading replay library…".into();
+        let roots = self.storage.roots();
+        std::thread::spawn(move || {
+            let _ = tx.send(
+                files::folder(&root).map(|(slots, n)| (slots, n, observations::index(roots))),
+            );
+        });
+        unsafe {
+            SetTimer(hwnd, 1, 80, None);
+        }
+    }
+
+    fn poll(&mut self, hwnd: HWND) {
+        let Some(rx) = &self.scan else { return };
+        let result = match rx.try_recv() {
+            Ok(v) => v,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(_) => Err("Library scan stopped.".into()),
+        };
+        unsafe {
+            KillTimer(hwnd, 1);
+        }
+        self.scan = None;
+        match result {
+            Ok((slots, n, (index, facts))) => {
+                self.facts = facts;
+                self.observations = index;
+                self.keep_draft();
+                let old = self.slots.get(self.selected);
+                let idx = slots
+                    .iter()
+                    .position(|s| old.is_some_and(|o| o.id == s.id))
+                    .or_else(|| {
+                        slots.iter().position(|s| {
+                            self.log.as_ref().and_then(|l| l.replay_id.as_ref()) == Some(&s.id)
+                        })
+                    })
+                    .unwrap_or_default();
+                self.slots = slots;
+                self.batch.retain(&self.slots);
+                let count = self.slots.len();
+                let noun = if count == 1 { "replay" } else { "replays" };
+                self.status = format!(
+                    "{count} {noun}    {n} skipped    Use ↑ and ↓ to select. Space checks a replay."
+                );
+                self.select(idx);
+                self.refilter();
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn keep_draft(&mut self) {
+        if let Some(slot) = self.slots.get(self.selected) {
+            let mut buf = vec![0; 601];
+            let len = unsafe { GetWindowTextW(self.editor, buf.as_mut_ptr(), 601) };
+            if len > 0 {
+                buf.truncate(len as usize + 1);
+                self.drafts.insert(slot.id.clone(), buf);
+            } else {
+                self.drafts.remove(&slot.id);
+            }
+        }
+    }
+
+    fn select(&mut self, i: usize) {
+        let Some(slot) = self.slots.get_mut(i) else {
+            return;
+        };
+        self.selected = i;
+        self.frame = 0;
+        self.notes_at = 0;
+
+        self.reference.prime(&slot.chars);
+        self.input_error = None;
+        self.runs = slot.inputs().unwrap_or_else(|e| {
+            self.input_error = Some(e.clone());
+            self.status = e;
+            Default::default()
+        });
+        let draft = self.drafts.remove(&slot.id).unwrap_or_else(|| vec![0]);
+        unsafe {
+            SetWindowTextW(self.editor, draft.as_ptr());
+        }
+        self.link_observation();
+        self.reveal();
+    }
+
+    fn click(&mut self, hwnd: HWND, action: Action) -> Outcome<()> {
+        use Action::*;
+        if self.scan.is_some() && action != Stop {
+            return Ok(());
+        }
+        if self.playback.running()
+            && matches!(
+                action,
+                Check(_) | CheckAll | CheckVersion | Open | Folder | Refresh
+            )
+        {
+            return Err("Stop playback before changing the queue or library.".into());
+        }
+        match action {
+            FullData => self.export_coach()?,
+            Slices => self.export_slices()?,
+            Filter(key) => self.change_filter(key),
+            SettingsPage(page) => self.recording_page = page,
+            Storage(reset) => self.choose_storage(hwnd, reset)?,
+            Video => self.video(hwnd)?,
+            TogglePlay => self.player.toggle(),
+            Check(_) | CheckAll | CheckVersion => self.mark_matches(action),
+            Mode(_) | ToggleDirect | Encoder(_) | Height(_) | Fps(_) | ToggleAudio | ToggleMask
+            | Quality(_) | CycleOverlay => self.configure(action)?,
+            RecordingFolder => self.open_recording_folder(hwnd)?,
+            Profile(action, seat) => self.profile(hwnd, action, seat)?,
+            CopyFeedback(notes) => self.copy_feedback(hwnd, notes)?,
+            LoadMatchup => {
+                self.reference.matchup(hwnd)?;
+                self.status =
+                    "Looking up move lists on Dustloop. Only character names are sent.".into();
+            }
+            Link(site) => site.open(hwnd)?,
+            RefreshIcons => self.portraits.refresh(hwnd, true, true),
+            Tab(i) => self.tab = i,
+            UsageSource(source) => self.choose_usage(source),
+            LogJump(index) => self.jump_log(index)?,
+            PageUsage(seat, delta) => self.reference.pages[seat].scroll(delta),
+            Moves(id, force) => self.reference.load(hwnd, id, force)?,
+            Select(i) => {
+                self.keep_draft();
+                self.select(i);
+            }
+            Refresh => self.refresh(hwnd),
+            Preview => {
+                std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                    .arg("--preview")
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            Folder | Open => {
+                if let Some(path) = files::choose(
+                    hwnd,
+                    if action == Open {
+                        files::Kind::Replay
+                    } else {
+                        files::Kind::Folder
+                    },
+                ) {
+                    if action == Folder {
+                        self.root = path.parent().map(|p| p.to_owned());
+                        self.refresh(hwnd);
+                    } else {
+                        let slot = Slot::from_entry(&library::single(&path)?, Some(path))?;
+                        self.keep_draft();
+                        self.slots.retain(|s| s.id != slot.id);
+                        self.slots.insert(0, slot);
+                        self.filters = Default::default();
+                        self.status = "Replay opened. Refresh reloads the linked folder.".into();
+                        self.select(0);
+                    }
+                }
+            }
+            Stop if self.playback.running() => {
+                self.playback.stop();
+                self.status = "Stopping playback. Waiting for the companion to exit.".into();
+            }
+            Stop => return Ok(()),
+            Launch if self.playback.running() => return Ok(()),
+            Launch if !self.preview && self.batch.count() > 0 => self.start_checked(hwnd)?,
+            Launch
+                if !self.preview
+                    && let Some(slot) = self.slots.get(self.selected)
+                    && self.playback.available(Some(slot)) =>
+            {
+                let root = self
+                    .storage
+                    .output(self.options.mode, self.observations.get(&slot.id))?;
+                self.status = self.playback.start(hwnd, slot, self.options, root)?;
+            }
+            Launch if !self.preview && self.options.direct => {
+                return Err(
+                    "Direct DLL needs a selected local replay and the Roundcheck companion.".into(),
+                );
+            }
+            Launch if !self.preview => {
+                let steam = PathBuf::from(
+                    std::env::var_os("ProgramFiles(x86)").ok_or("Steam unavailable")?,
+                )
+                .join("Steam/steam.exe");
+                std::process::Command::new(steam)
+                    .args(["-applaunch", "1384160"])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                self.status =
+                    "Steam launch requested. Choose Collection → Replay → Saved Replays in Strive."
+                        .into()
+            }
+            History => {
+                if let Some(path) = files::choose(hwnd, files::Kind::History) {
+                    self.history = files::history(&path)?;
+                    self.history_at = 0;
+                    self.status =
+                        "Imported catalogue results. No replay assignments changed.".into();
+                }
+            }
+            Log => {
+                if let Some(path) = files::choose(hwnd, files::Kind::Log) {
+                    self.open_log(path)?;
+                }
+            }
+            Latest => self.open_log(self.playback.latest.clone().ok_or("No check available.")?)?,
+            CloseLog => {
+                self.close_player();
+                self.log_path = None;
+                self.recording_csv = None;
+                self.log = None;
+                self.meter = Default::default();
+                self.reference.reset_motions();
+                self.sample = 0;
+                self.status = "Frame log closed.".into();
+            }
+            Scroll(d) => self.scroll(d, false),
+            Export => {
+                self.status = match self.tab {
+                    Section::Replays => files::export(
+                        &self
+                            .slots
+                            .get(self.selected)
+                            .ok_or("Select a replay first")?
+                            .export(),
+                        "review",
+                    )?,
+                    Section::FrameLog => {
+                        files::export(self.log.as_ref().ok_or("Open a log first")?, "observations")?
+                    }
+                    Section::Usage => usage::export(self)?,
+                    Section::History => files::export(&self.history, "history")?,
+                    Section::Moves => return Ok(()),
+                    Section::Feedback | Section::Settings => return Ok(()),
+                };
+            }
+            Icons => self.portraits.refresh(hwnd, true, false),
+            CycleNotation => self.notation.cycle(self.preview)?,
+            _ => {
+                let max = self.last_frame();
+                let Some(slot) = self.slots.get_mut(self.selected) else {
+                    return Ok(());
+                };
+                match action {
+                    Side(seat) => slot.update(|r| {
+                        if r.side != seat && matches!(r.result, 1 | 2) {
+                            r.result = 3 - r.result
+                        }
+                        r.side = seat;
+                    })?,
+                    Result => {
+                        slot.update(|r| r.result = (r.result + 1) % RESULTS.len())?;
+                        self.status = if slot.review.result == 0 {
+                            "Manual result cleared. A verified score will be shown when available."
+                                .into()
+                        } else {
+                            "Manual result saved for your side. Click again to cycle through results.".into()
+                        };
+                    }
+                    Jump(frame) => {
+                        self.tab = Section::Replays;
+                        self.frame = frame.min(max);
+                    }
+                    Step(d) => self.frame = self.frame.saturating_add_signed(d).min(max),
+                    Add => {
+                        if slot.frames == 0 || self.runs.iter().all(Vec::is_empty) {
+                            return Err("No recorded frames available for notes.".into());
+                        }
+                        let mut buf = [0u16; 601];
+                        let len = unsafe { GetWindowTextW(self.editor, buf.as_mut_ptr(), 601) };
+                        let text = String::from_utf16_lossy(&buf[..len as usize])
+                            .trim()
+                            .to_owned();
+                        if text.is_empty() {
+                            return Err("Type a note first.".into());
+                        }
+                        slot.update(|r| r.notes.push((self.frame, text)))?;
+                        unsafe {
+                            SetWindowTextW(self.editor, w!(""));
+                        }
+                        self.notes_at = 0;
+                        self.status = if self.preview {
+                            "Preview note added in memory."
+                        } else {
+                            "Note saved locally."
+                        }
+                        .into();
+                    }
+                    Note(i) => {
+                        if let Some((frame, _)) = slot.review.notes.get(i) {
+                            self.frame = (*frame).min(max);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if matches!(action, Result | Side(_)) && self.tab == Section::Replays {
+            self.refilter();
+        }
+        if self.tab != Section::FrameLog {
+            self.close_player();
+        } else if matches!(action, LogJump(_) | Scroll(_)) {
+            self.seek_player();
+        }
+        Ok(())
+    }
+}
