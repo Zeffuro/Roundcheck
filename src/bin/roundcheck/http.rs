@@ -6,20 +6,28 @@ use std::{
 };
 use windows_sys::{Win32::Networking::WinHttp::*, w};
 
+fn download(host: &str, path: &str, limit: u64) -> io::Result<Vec<u8>> {
+    let host: Vec<_> = host.encode_utf16().chain([0]).collect();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let session = session()?;
+    let connection = Handle::new(unsafe { WinHttpConnect(session.0, host.as_ptr(), 443, 0) })?;
+    let body = response(&connection, path, deadline)?;
+    let mut bytes = Vec::new();
+    body.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+pub fn roster() -> io::Result<Vec<u8>> {
+    download(
+        "raw.githubusercontent.com",
+        "/Zeffuro/Roundcheck/main/data/roster.json",
+        crate::roster::LIMIT,
+    )
+}
 pub fn dustloop(path: &str) -> Result<Vec<u8>, String> {
-    let get = || -> io::Result<Vec<u8>> {
-        let session = session()?;
-        let connection =
-            Handle::new(unsafe { WinHttpConnect(session.0, w!("www.dustloop.com"), 443, 0) })?;
-        let body = response(&connection, path, Instant::now() + Duration::from_secs(15))?;
-        let mut data = Vec::new();
-        body.take(1_048_577).read_to_end(&mut data)?;
-        if data.len() > 1_048_576 {
-            return Err(io::Error::other("Move data too large"));
-        }
-        Ok(data)
-    };
-    get().map_err(|e| format!("Dustloop unavailable ({e})"))
+    download("www.dustloop.com", path, 1_048_576).map_err(|e| format!("Dustloop unavailable ({e})"))
 }
 pub(super) struct Handle(*mut c_void);
 

@@ -11,20 +11,15 @@ use std::{
 };
 mod roster;
 
-const SUFFIXES: [&str; 35] = [
-    "sol", "ky", "may", "axl", "chp", "pot", "fau", "mll", "zat", "ram", "leo", "nag_a", "gio",
-    "anj", "ino", "gld", "jko_a", "cos", "bkn", "tst", "bgt", "sin", "bed_a", "ask", "jhn", "elp",
-    "aba", "sly", "dzy", "ven", "uni", "luc", "jam", "rbk", "rgn",
-];
 const MAX_BYTES: usize = 4 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 86400);
 
-fn resource(index: usize) -> String {
-    format!(
+fn resource(index: usize) -> Option<String> {
+    Some(format!(
         "/ggst/jp/wordpress/wp-content/themes/ggst/img/fankit/{:02}_chibi_{}.png",
         index + 1,
-        SUFFIXES[index]
-    )
+        crate::roster::all().get(index)?.mini.as_deref()?
+    ))
 }
 
 pub fn refresh(
@@ -34,50 +29,51 @@ pub fn refresh(
     renderable: impl Fn(&[u8]) -> bool,
 ) -> Result<usize, String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mut pending = (0..SUFFIXES.len())
-        .map(|i| (i, path(dir, i, faces)))
-        .filter(|(_, path)| force || !fresh(path))
-        .peekable();
-    if pending.peek().is_none() {
+    let rows = crate::roster::all();
+    let pending: Vec<_> = (0..rows.len())
+        .map(|i| {
+            let (path, portrait) = asset(dir, i, faces);
+            (i, path, portrait)
+        })
+        .filter(|(_, path, _)| force || !fresh(path))
+        .collect();
+    if pending.is_empty() {
         return Ok(0);
     }
 
     let deadline = Instant::now() + Duration::from_secs(60);
     let session = session().map_err(|e| e.to_string())?;
     let connection = connect(&session).map_err(|e| e.to_string())?;
-    let listing = if faces {
-        let body =
-            response(&connection, "/ggst/en/character/", deadline).map_err(|e| e.to_string())?;
-        let mut html = String::new();
-        body.take(1024 * 1024)
-            .read_to_string(&mut html)
-            .map_err(|e| e.to_string())?;
-        Some(html)
-    } else {
-        None
-    };
-    let mut count = 0;
     let mut failure = None;
-    for (index, path) in pending {
-        let name = if let Some(html) = &listing {
+    let mut listing = None;
+    if pending.iter().any(|&(_, _, portrait)| portrait) {
+        let mut html = String::new();
+        match response(&connection, "/ggst/en/character/", deadline)
+            .and_then(|body| body.take(1024 * 1024).read_to_string(&mut html))
+        {
+            Ok(_) => listing = Some(html),
+            Err(error) => failure = Some(error.to_string()),
+        }
+    }
+    let mut count = 0;
+    for (index, path, portrait) in pending {
+        let name = if portrait {
+            let Some(html) = &listing else { continue };
             let Some(name) = roster::url(html, index) else {
-                failure = Some(format!(
-                    "Missing roster portrait for {}",
-                    roundcheck::CHARACTERS[index]
-                ));
+                failure = Some(format!("Missing roster portrait for {}", rows[index].name));
                 continue;
             };
             name.to_owned()
         } else {
-            resource(index)
+            let Some(name) = resource(index) else {
+                continue;
+            };
+            name
         };
-        match response(&connection, &name, deadline).and_then(|body| read_image(body, faces)) {
+        match response(&connection, &name, deadline).and_then(|body| read_image(body, portrait)) {
             Ok(bytes) => {
                 if !renderable(&bytes) {
-                    failure = Some(format!(
-                        "Unreadable image for {}",
-                        roundcheck::CHARACTERS[index]
-                    ));
+                    failure = Some(format!("Unreadable image for {}", rows[index].name));
                     continue;
                 }
                 replace(&path, &bytes).map_err(|e| format!("Cannot cache icon {index}: {e}"))?;
@@ -98,9 +94,14 @@ pub fn refresh(
     }
 }
 
+pub fn asset(dir: &Path, index: usize, faces: bool) -> (std::path::PathBuf, bool) {
+    let portrait = faces || crate::roster::all()[index].mini.is_none();
+    (path(dir, index, portrait), portrait)
+}
+
 pub fn path(dir: &Path, index: usize, faces: bool) -> std::path::PathBuf {
     if faces {
-        dir.join(format!("{}.jpg", roster::SLUGS[index]))
+        dir.join(format!("{}.jpg", crate::roster::all()[index].slug))
     } else {
         dir.join(format!("{index}.png"))
     }
@@ -311,11 +312,11 @@ mod tests {
 
     #[test]
     fn fan_kit_numbering_matches_roster() {
-        assert_eq!(roundcheck::CHARACTERS.len(), SUFFIXES.len());
-        assert!(resource(0).ends_with("/01_chibi_sol.png"));
-        assert!(resource(1).ends_with("/02_chibi_ky.png"));
-        assert!(resource(11).ends_with("/12_chibi_nag_a.png"));
-        assert!(resource(34).ends_with("/35_chibi_rgn.png"));
+        assert!(crate::roster::all().len() >= roundcheck::CHARACTERS.len());
+        assert!(resource(0).unwrap().ends_with("/01_chibi_sol.png"));
+        assert!(resource(1).unwrap().ends_with("/02_chibi_ky.png"));
+        assert!(resource(11).unwrap().ends_with("/12_chibi_nag_a.png"));
+        assert!(resource(34).unwrap().ends_with("/35_chibi_rgn.png"));
     }
 
     #[test]
@@ -375,7 +376,7 @@ mod tests {
     fn configures_winhttp_without_sending_and_honors_deadline() {
         let session = session().unwrap();
         let connection = connect(&session).unwrap();
-        let name = resource(0);
+        let name = resource(0).unwrap();
         let request = request(&connection, &name).unwrap();
         let deadline = Instant::now();
         let mut response = Response { request, deadline };

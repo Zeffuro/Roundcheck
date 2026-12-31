@@ -18,24 +18,43 @@ impl Fact {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Key {
-    Matchup,
-    Result,
-    Version,
+    Matchup(Option<usize>),
+    Result(Option<usize>),
+    Version(Option<i64>),
+    Status(Status),
+    Reset,
+}
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(super) enum Status {
+    #[default]
+    All,
     Log,
     Video,
-    Reset,
+    Inputs,
+}
+impl Status {
+    pub fn choices() -> [(Self, &'static str); 4] {
+        [
+            (Self::All, "All"),
+            (Self::Log, "Has log"),
+            (Self::Video, "Has video"),
+            (Self::Inputs, "Inputs only"),
+        ]
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Filters {
-    pair: Option<[String; 2]>,
-    result: Option<usize>,
-    version: Option<i64>,
-    log: bool,
-    video: bool,
+    pub pair: Option<[String; 2]>,
+    pub result: Option<usize>,
+    pub version: Option<i64>,
+    pub status: Status,
 }
 
 fn result(slot: &Slot, fact: Option<&Fact>) -> (usize, Option<[u32; 2]>) {
+    if slot.review.hide_result {
+        return (0, None);
+    }
     if slot.review.result != 0 {
         return (slot.review.result, None);
     }
@@ -64,7 +83,14 @@ pub(super) fn badge(slot: &Slot, fact: Option<&Fact>, long: bool) -> String {
             if long { "   Auto" } else { "" }
         )
     } else if long {
-        format!("Result   {}", RESULTS[value])
+        format!(
+            "Result  {}",
+            if value == 0 && !slot.review.hide_result {
+                "Auto"
+            } else {
+                RESULTS[value]
+            }
+        )
     } else if value == 0 {
         String::new()
     } else {
@@ -78,8 +104,12 @@ impl Filters {
             && self.pair.as_ref().is_none_or(|pair| {
                 pair == &s.chars || pair[1] == s.chars[0] && pair[0] == s.chars[1]
             })
-            && (!self.log || fact.is_some())
-            && (!self.video || fact.is_some_and(|f| f.video))
+            && match self.status {
+                Status::All => true,
+                Status::Log => fact.is_some(),
+                Status::Video => fact.is_some_and(|f| f.video),
+                Status::Inputs => fact.is_none(),
+            }
             && self.result.is_none_or(|r| result(s, fact).0 == r)
     }
 }
@@ -120,74 +150,55 @@ impl App {
         self.reveal();
     }
     pub(super) fn change_filter(&mut self, key: Key) {
-        let Some(slot) = self.slots.get(self.selected) else {
-            return;
-        };
-        let latest = self.slots.iter().map(|s| s.version).max();
         let f = &mut self.filters;
         match key {
-            Key::Matchup => {
-                f.pair = if f.pair.is_some() {
-                    None
-                } else {
-                    Some(slot.chars.clone())
-                }
-            }
-            Key::Result => {
-                f.result = match f.result {
-                    None => Some(2),
-                    Some(2) => Some(0),
-                    Some(0) => Some(1),
-                    Some(1) => Some(3),
-                    _ => None,
-                }
-            }
-            Key::Version => f.version = if f.version.is_some() { None } else { latest },
-            Key::Log => f.log = !f.log,
-            Key::Video => f.video = !f.video,
+            Key::Matchup(i) => f.pair = i.and_then(|i| self.slots.get(i)).map(|s| s.chars.clone()),
+            Key::Result(r) => f.result = r,
+            Key::Version(v) => f.version = v,
+            Key::Status(status) => f.status = status,
             Key::Reset => *f = Default::default(),
         }
         self.refilter();
-        if self.playback.running() {
-            return;
+        if !self.playback.running() {
+            self.status = if self.batch.count() > 0 {
+                self.queue_status()
+            } else {
+                "Filters only change the list. Checked matches stay queued.".into()
+            };
         }
-        self.status = if self.batch.count() > 0 {
-            self.queue_status()
-        } else {
-            match key {
-                Key::Version => "Highest battle version in this library. Check compatibility with your installed build.",
-                Key::Result => "Cycle losses, unset, wins and draws. Select the score to override the result for your side.",
-                Key::Matchup => "Matchup includes both seating orders.",
-                _ => "Filters only change the list. Checked matches stay queued.",
-            }.into()
-        };
     }
 }
-pub(super) fn bar(a: &App, c: &mut Canvas) {
+pub(super) fn bar(a: &App, c: &mut Canvas, count: usize) {
+    use menu::Kind::*;
     let f = &a.filters;
-    let v = f
+    let pair = f
+        .pair
+        .as_ref()
+        .map_or_else(|| "Matchup".to_owned(), |p| p.join(" vs "));
+    let version = f
         .version
-        .or_else(|| a.slots.iter().map(|s| s.version).max())
-        .unwrap_or_default();
-    let count = a.slots.iter().filter(|s| s.version == v).count();
-    let version = format!("v{v}   {count}");
-    let res = match f.result {
-        Some(1) => "Wins",
-        Some(2) => "Losses",
-        Some(0) => "Unset",
-        Some(3) => "Draws",
-        _ => "Result",
+        .map_or_else(|| "Patch".to_owned(), |v| format!("v{v}"));
+    let result = f.result.map_or("Result", |i| RESULTS[i]);
+    let status = if f.status == Status::All {
+        "Status"
+    } else {
+        Status::choices()
+            .into_iter()
+            .find(|r| r.0 == f.status)
+            .unwrap()
+            .1
     };
-    for (x, y, w, text, key, on) in [
-        (14, 111, 98, "Matchup", Key::Matchup, f.pair.is_some()),
-        (118, 111, 75, res, Key::Result, f.result.is_some()),
-        (199, 111, 90, &version, Key::Version, f.version.is_some()),
-        (14, 146, 98, "Has log", Key::Log, f.log),
-        (118, 146, 92, "Has video", Key::Video, f.video),
-        (216, 146, 73, "Reset", Key::Reset, false),
-    ] {
-        c.button([x, y, w, 29], text, Action::Filter(key), on)
-    }
+    c.dropdown([12, 74, 132, 29], &pair, Action::Menu(Matchup));
+    c.dropdown([150, 74, 100, 29], result, Action::Menu(Result));
+    c.button([256, 74, 36, 29], "⋯", Action::Menu(Library), false);
+    c.dropdown([12, 109, 132, 29], status, Action::Menu(State));
+    c.dropdown([150, 109, 78, 29], &version, Action::Menu(Patch));
+    c.center(
+        [230, 109, 67, 29],
+        &format!("{count} of {}", a.slots.len()),
+        -12,
+        DIM,
+    );
 }
 
 #[cfg(test)]
@@ -206,8 +217,7 @@ mod tests {
             version: Some(slot.version),
             pair: Some([slot.chars[1].clone(), slot.chars[0].clone()]),
             result: Some(2),
-            video: true,
-            log: true,
+            status: Status::Video,
         };
         assert_eq!(badge(&slot, Some(&fact), false), "W 2-0");
         assert!(!f.matches(&slot, Some(&fact)));
@@ -215,6 +225,15 @@ mod tests {
         assert!(f.matches(&slot, Some(&fact)));
         assert_eq!(badge(&slot, Some(&fact), false), "L 0-2");
         assert!(!f.matches(&slot, None));
+        let inputs = Filters {
+            status: Status::Inputs,
+            ..Default::default()
+        };
+        assert!(inputs.matches(&slot, None));
+        assert!(!inputs.matches(&slot, Some(&fact)));
+        slot.review.hide_result = true;
+        assert_eq!(badge(&slot, Some(&fact), false), "");
+        slot.review.hide_result = false;
         slot.review.result = 1;
         assert!(!f.matches(&slot, Some(&fact)));
         assert_eq!(badge(&slot, Some(&fact), false), "Win");

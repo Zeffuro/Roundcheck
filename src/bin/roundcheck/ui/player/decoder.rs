@@ -1,13 +1,12 @@
 use super::{HEIGHT, WIDTH};
 use std::{
-    env,
     fs::File,
     io::{self, Read},
     os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     ptr::{from_ref, null},
     sync::{
@@ -43,38 +42,9 @@ pub(super) struct Stream {
     pub frames: Receiver<Result<Option<Vec<u8>>>>,
 }
 
-fn local(path: &Path) -> bool {
-    path.is_absolute()
-        && matches!(path.components().next(), Some(Component::Prefix(p))
-            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-}
-
-fn executable(dir: &Path, excluded: Option<&Path>) -> Option<PathBuf> {
-    if !local(dir) {
-        return None;
-    }
-    let exe = dir.join("ffmpeg.exe").canonicalize().ok()?;
-    if !local(&exe) || !exe.is_file() || !exe.extension()?.eq_ignore_ascii_case("exe") {
-        return None;
-    }
-    if let Some(cwd) = excluded
-        && exe
-            .parent()?
-            .as_os_str()
-            .eq_ignore_ascii_case(cwd.as_os_str())
-    {
-        return None;
-    }
-    Some(exe)
-}
-
-fn find() -> Option<PathBuf> {
-    if let Some(exe) = executable(env::current_exe().ok()?.parent()?, None) {
-        return Some(exe);
-    }
-    let cwd = env::current_dir().ok()?.canonicalize().ok()?;
-    env::split_paths(&env::var_os("PATH")?).find_map(|dir| executable(&dir, Some(&cwd)))
-}
+#[cfg(test)]
+use roundcheck::ffmpeg::executable;
+use roundcheck::ffmpeg::{find, local};
 
 fn job() -> Result<OwnedHandle> {
     let handle = unsafe { CreateJobObjectW(null(), null()) };
@@ -161,7 +131,7 @@ fn decode(
     tx: &SyncSender<Result<Option<Vec<u8>>>>,
 ) -> Result<()> {
     let file = input(path)?;
-    let exe = find().ok_or("FFmpeg not found.")?;
+    let exe = find().ok_or("Run Install FFmpeg.cmd for video preview.")?;
     let scale = format!("fps=60:start_time=0,scale={WIDTH}:{HEIGHT}:flags=bilinear");
     let job = job.upgrade().ok_or(START_FAILED)?;
     let mut child = Command::new(&exe)

@@ -2,10 +2,11 @@ mod decoder;
 #[cfg(test)]
 mod tests;
 
-use super::draw::{Box2, Canvas, DIM, TEXT, px};
+use super::draw::{Box2, Canvas, DIM, LINE, PANEL, TEXT, px};
 use std::{
     collections::VecDeque,
     path::PathBuf,
+    rc::Rc,
     sync::mpsc::TryRecvError,
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -16,25 +17,29 @@ const WIDTH: i32 = 640;
 const HEIGHT: i32 = 360;
 const HISTORY: usize = 6;
 const TIMEOUT: Duration = Duration::from_secs(8);
+const SEEK_INTERVAL: Duration = Duration::from_millis(80);
 
 #[derive(Default)]
 pub(super) struct Player {
     path: Option<PathBuf>,
     stream: Option<decoder::Stream>,
     worker: Option<JoinHandle<()>>,
-    history: VecDeque<(u64, Vec<u8>)>,
+    history: VecDeque<(u64, Rc<Vec<u8>>)>,
+    displayed: Option<Rc<Vec<u8>>>,
     position: u64,
     next: u64,
     playing: bool,
+    half_speed: bool,
+    hidden: bool,
     ended: bool,
     clock: Option<(Instant, u64)>,
     waiting: Option<Instant>,
-    last_seek: Option<Instant>,
-    defer: Option<Instant>,
+    next_start: Option<Instant>,
+    pending: Option<(u64, Instant)>,
     error: Option<&'static str>,
 }
 
-fn index(seconds: f64) -> u64 {
+pub(super) fn index(seconds: f64) -> u64 {
     if seconds.is_finite() {
         (seconds * 60.0).round().clamp(0.0, 100_000.0) as u64
     } else {
@@ -45,6 +50,7 @@ fn index(seconds: f64) -> u64 {
 impl Player {
     pub(super) fn open(&mut self, path: PathBuf, seconds: f64) {
         self.close();
+        self.reset_hidden();
         self.path = Some(path);
         self.seek(seconds);
     }
@@ -52,8 +58,22 @@ impl Player {
     pub(super) fn close(&mut self) {
         *self = Self {
             worker: self.worker.take(),
+            hidden: self.hidden,
+            half_speed: self.half_speed,
             ..Self::default()
         };
+    }
+
+    pub(super) fn hide(&mut self) {
+        self.hidden = true;
+    }
+
+    pub(super) fn reset_hidden(&mut self) {
+        self.hidden = false;
+    }
+
+    pub(super) fn can_auto_open(&self) -> bool {
+        !self.hidden && !self.visible()
     }
 
     pub(super) fn visible(&self) -> bool {
@@ -61,33 +81,48 @@ impl Player {
     }
 
     pub(super) fn loading(&self) -> bool {
-        self.visible() && self.error.is_none() && !self.ended && self.pixels().is_none()
+        self.pending.is_some()
+            || (self.visible() && self.error.is_none() && !self.ended && self.pixels().is_none())
     }
 
     pub(super) fn seek(&mut self, seconds: f64) {
+        self.seek_at(index(seconds), Instant::now());
+    }
+
+    fn seek_at(&mut self, frame: u64, now: Instant) {
         if !self.visible() {
             return;
         }
         self.playing = false;
         self.clock = None;
+        self.pending = None;
+        if self.stream.is_some() {
+            if let Some(pixels) = self.cached(frame) {
+                self.displayed = Some(Rc::clone(pixels));
+                self.position = frame;
+                self.waiting = None;
+                return;
+            }
+            if (self.next..=self.next + 4).contains(&frame) {
+                self.position = frame;
+                return;
+            }
+            // Let a slow decoder deliver a scrub frame while the pointer is moving.
+            if self.loading() {
+                self.pending = Some((frame, now + SEEK_INTERVAL));
+                return;
+            }
+        }
+        self.restart(frame);
+    }
+
+    fn restart(&mut self, frame: u64) {
+        self.position = frame;
         self.waiting = None;
         self.error = None;
-        self.position = index(seconds);
-        if self.stream.is_some()
-            && (self.pixels().is_some() || (self.next..=self.next + 4).contains(&self.position))
-        {
-            return;
-        }
         self.ended = false;
         self.stream = None;
         self.history.clear();
-        let now = Instant::now();
-        let delay = Duration::from_millis(45);
-        self.defer = self
-            .last_seek
-            .replace(now)
-            .filter(|&last| now.duration_since(last) < delay)
-            .map(|_| now + delay);
         // Start on a common boundary for both 30 and 60 fps recordings.
         self.next = self.position & !1;
     }
@@ -99,6 +134,9 @@ impl Player {
         if self.ended {
             self.seek(0.0);
         }
+        if let Some((frame, _)) = self.pending.take() {
+            self.restart(frame);
+        }
         self.playing = !self.playing;
         self.clock = None;
         self.waiting = None;
@@ -108,20 +146,50 @@ impl Player {
         self.playing
     }
 
-    fn pixels(&self) -> Option<&[u8]> {
+    pub(super) fn toggle_speed(&mut self) {
+        self.half_speed = !self.half_speed;
+        self.clock = None;
+    }
+
+    pub(super) fn speed_label(&self) -> &'static str {
+        if self.half_speed { "0.5x" } else { "1x" }
+    }
+
+    fn cached(&self, frame: u64) -> Option<&Rc<Vec<u8>>> {
         self.history
             .iter()
             .rev()
-            .find(|(i, _)| *i == self.position)
-            .map(|(_, pixels)| pixels.as_slice())
+            .find(|(i, _)| *i == frame)
+            .map(|(_, pixels)| pixels)
+    }
+
+    fn pixels(&self) -> Option<&[u8]> {
+        self.cached(self.position).map(|p| p.as_slice())
     }
 
     pub(super) fn tick(&mut self) -> Option<f64> {
+        self.tick_at(Instant::now())
+    }
+
+    fn tick_at(&mut self, now: Instant) -> Option<f64> {
         if !self.visible() || self.ended || self.error.is_some() {
             return None;
         }
-        let now = Instant::now();
-        match self.advance(now) {
+        if let Some((frame, deadline)) = self.pending
+            && now >= deadline
+        {
+            self.pending = None;
+            self.restart(frame);
+        }
+        let result = self.advance(now);
+        if let Some((frame, _)) = self.pending {
+            if result.is_err() || self.pixels().is_some() {
+                self.pending = None;
+                self.restart(frame);
+            }
+            return None;
+        }
+        match result {
             Ok(time) => time,
             Err(error) => {
                 self.stream = None;
@@ -134,7 +202,7 @@ impl Player {
 
     fn advance(&mut self, now: Instant) -> decoder::Result<Option<f64>> {
         if self.stream.is_none() {
-            if self.defer.is_some_and(|until| now < until) {
+            if self.next_start.is_some_and(|until| now < until) {
                 return Ok(None);
             }
             if self.worker.as_ref().is_some_and(|w| !w.is_finished()) {
@@ -145,12 +213,14 @@ impl Player {
             }
             let path = self.path.clone().ok_or("Recording unavailable.")?;
             let (stream, worker) = decoder::start(path, self.next)?;
+            self.next_start = Some(now + SEEK_INTERVAL);
             self.stream = Some(stream);
             self.worker = Some(worker);
             self.waiting = None;
         }
+        let fps = if self.half_speed { 30.0 } else { 60.0 };
         let target = match self.clock {
-            Some((start, frame)) => frame + (now.duration_since(start).as_secs_f64() * 60.0) as u64,
+            Some((start, frame)) => frame + (now.duration_since(start).as_secs_f64() * fps) as u64,
             None => self.position,
         };
         let previous = self.position;
@@ -164,7 +234,7 @@ impl Player {
                     if self.history.len() == HISTORY {
                         self.history.pop_front();
                     }
-                    self.history.push_back((self.next, pixels));
+                    self.history.push_back((self.next, Rc::new(pixels)));
                     self.next += 1;
                     self.waiting = None;
                 }
@@ -191,6 +261,7 @@ impl Player {
             return Ok(None);
         }
         self.position = target.min(self.next - 1);
+        self.displayed = self.cached(self.position).cloned();
         if self.playing && (self.clock.is_none() || target - self.position > HISTORY as u64) {
             self.clock = Some((now, self.position));
         }
@@ -198,14 +269,17 @@ impl Player {
     }
 
     pub(super) fn paint(&self, c: &mut Canvas, rect: Box2) {
-        if let Some(message) = self.error {
-            c.fill(rect, 0);
-            c.center(rect, message, 14, TEXT);
-        } else if let Some(pixels) = self.pixels() {
+        if let Some(pixels) = &self.displayed {
             draw(c, rect, pixels);
+            if let Some(message) = self.error {
+                let [x, y, w, h] = rect;
+                let strip = [x, y + h - 26, w, 26];
+                c.fill(strip, PANEL);
+                c.center(strip, message, 14, TEXT);
+            }
         } else {
-            c.fill(rect, 0);
-            c.center(rect, "Loading video...", 14, DIM);
+            c.panel(rect, PANEL, LINE);
+            c.center(rect, self.error.unwrap_or("Opening recording..."), 14, DIM);
         }
     }
 }

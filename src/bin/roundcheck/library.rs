@@ -98,10 +98,13 @@ pub fn single(path: &Path) -> Result<Value, String> {
     slot(path, name)
 }
 
-pub fn scan(root: &Path) -> Result<(PathBuf, Value), String> {
+fn enumerate(
+    root: &Path,
+    mut visit: impl FnMut(&Path, &str) -> Result<(), String>,
+) -> Result<(PathBuf, usize), String> {
     let mut dir = root.to_owned();
     let mut skipped = 0usize;
-    let mut slots = Vec::new();
+
     for level in 0..=1 {
         check_folder(&dir)?;
         let mut account = None;
@@ -117,9 +120,8 @@ pub fn scan(root: &Path) -> Result<(PathBuf, Value), String> {
             };
             if numbered(name) {
                 direct = true;
-                match slot(&entry.path(), name) {
-                    Ok(value) => slots.push(value),
-                    Err(_) => skipped += 1,
+                if visit(&entry.path(), name).is_err() {
+                    skipped += 1;
                 }
             } else if level == 0 && name.bytes().all(|b| b.is_ascii_digit()) {
                 let meta = entry.metadata().map_err(|_| FOLDER)?;
@@ -133,6 +135,34 @@ pub fn scan(root: &Path) -> Result<(PathBuf, Value), String> {
         };
         dir = child;
     }
+    Ok((dir, skipped))
+}
+
+pub type Stamp = Vec<(PathBuf, u64, std::time::SystemTime)>;
+
+pub fn stamp(root: &Path) -> Result<Stamp, String> {
+    let mut files = Vec::new();
+    enumerate(root, |path, _| {
+        let meta = path.symlink_metadata().map_err(|_| FILE)?;
+        if meta.is_file() && !linked(&meta) {
+            files.push((
+                path.to_owned(),
+                meta.len(),
+                meta.modified().map_err(|_| FILE)?,
+            ));
+        }
+        Ok(())
+    })?;
+    files.sort_unstable();
+    Ok(files)
+}
+
+pub fn scan(root: &Path) -> Result<(PathBuf, Value), String> {
+    let mut slots = Vec::new();
+    let (dir, skipped) = enumerate(root, |path, name| {
+        slots.push(slot(path, name)?);
+        Ok(())
+    })?;
     slots.sort_unstable_by(|a, b| {
         b["date"]
             .as_u64()

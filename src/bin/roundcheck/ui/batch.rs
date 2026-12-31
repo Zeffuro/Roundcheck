@@ -10,6 +10,17 @@ pub(super) struct Batch {
     options: settings::Options,
 }
 
+fn range(shown: &[usize], anchor: usize, end: usize) -> Option<&[usize]> {
+    let b = shown.iter().position(|&i| i == end)?;
+    let a = shown.iter().position(|&i| i == anchor).unwrap_or(b);
+    Some(&shown[a.min(b)..=a.max(b)])
+}
+#[test]
+fn shift_selection_only_includes_visible_rows() {
+    let rows = [0, 3, 7, 10];
+    assert_eq!(range(&rows, 7, 0), Some(&rows[..3]));
+    assert_eq!(range(&rows, 1, 7), Some(&rows[2..3]));
+}
 impl Batch {
     pub fn checked(&self, slot: &Slot) -> bool {
         self.checked.contains(&slot.id)
@@ -152,7 +163,19 @@ impl App {
                 }
             }
             Action::CheckVersion => self.batch.set(shown, Some(slot.version)),
-            Action::CheckAll if self.batch.count() > 0 => self.batch.checked.clear(),
+            Action::ClearChecks => self.batch.checked.clear(),
+            Action::Range(i) => {
+                let Some(range) = range(&indices, self.selected, i) else {
+                    return;
+                };
+                self.batch.checked.extend(
+                    range
+                        .iter()
+                        .map(|&j| &self.slots[j])
+                        .filter(|s| s.path.is_some())
+                        .map(|s| s.id.clone()),
+                );
+            }
             Action::CheckAll => self.batch.set(shown, None),
             _ => return,
         }

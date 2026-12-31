@@ -7,7 +7,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     let o = a.options;
     c.label(30, 75, 165, "Settings", -27, TEXT);
     for (x, label, page) in [(196, "General", false), (320, "Recording", true)] {
-        c.button(
+        c.segment(
             [x, 76, 116, 34],
             label,
             Action::SettingsPage(page),
@@ -29,14 +29,14 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         (Mode::Record, "Record video", 118, 140),
         (Mode::Fast, "Reuse log", 268, 116),
     ] {
-        c.button(
+        c.segment(
             [196 + offset, 130, width, 32],
             label,
             Action::Mode(mode),
             o.mode == mode,
         );
     }
-    c.button(
+    c.segment(
         [width - 220, 130, 172, 32],
         if o.direct {
             "Direct DLL   On"
@@ -58,7 +58,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     } else {
         let hint = match o.mode {
             Mode::Normal => "Collect fresh frame data at normal speed.",
-            Mode::Record => "Save an MP4 and a fresh frame log. Requires FFmpeg.",
+            Mode::Record => "Save an MP4 and log. Run Install FFmpeg.cmd if needed.",
             Mode::Fast => "Recheck saved logs. Play at 1x if needed.",
         };
         c.label(
@@ -83,7 +83,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     }
     c.panel([30, 217, w, 128], PANEL, LINE);
     c.label(48, 231, 142, "Character art", -16, TEXT);
-    c.button(
+    c.segment(
         [196, 226, 125, 34],
         a.portraits.label(),
         Action::Icons,
@@ -91,21 +91,15 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     );
     c.button([331, 226, 110, 34], "Refresh", Action::RefreshIcons, false);
     c.label(width - 325, 231, 146, "Input notation", -16, TEXT);
-    c.button(
+    c.dropdown(
         [width - 175, 226, 127, 34],
         a.notation.label(),
-        Action::CycleNotation,
-        false,
+        Action::NotationMenu,
     );
     c.fill([48, 272, w - 36, 1], LINE);
     c.label(48, 293, 145, "Recordings", -16, TEXT);
-    c.label(196, 294, width - 450, &a.storage.label(), 14, DIM);
-    c.button(
-        [width - 234, 287, 186, 35],
-        "Recording settings",
-        Action::SettingsPage(true),
-        false,
-    );
+    c.label(196, 294, width - 246, &a.storage.label(), 14, DIM);
+
     c.label(30, 363, 150, "Player links", -20, TEXT);
     c.label(
         196,
@@ -173,7 +167,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         245,
         486,
         w - 215,
-        "Dustloop data is cached for 7 days. Enabled artwork refreshes after 30 days.",
+        "Roster checked daily. Dustloop cached for 7 days. Artwork refreshes after 30 days.",
         14,
         DIM,
     );
@@ -208,36 +202,49 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
     let o = a.options;
     c.panel([30, 214, w, 204], PANEL, LINE);
     c.label(48, 225, 140, "Encoder", -16, TEXT);
-    let pitch = (width - 236) / 5;
-    for (i, (encoder, title, _)) in ENCODERS.into_iter().enumerate() {
-        let x = 196 + i as i32 % 5 * pitch;
-        let y = 221 + i as i32 / 5 * 36;
-        c.button(
-            [x, y, pitch - 8, 32],
-            title,
-            Action::Encoder(encoder),
-            o.encoder == encoder,
-        );
-    }
+    let title = ENCODERS
+        .iter()
+        .find(|row| row.0 == o.encoder)
+        .map_or("Auto", |e| e.1);
+    c.dropdown(
+        [196, 221, 207, 32],
+        title,
+        Action::Menu(menu::Kind::Encoder),
+    );
+    c.label(
+        420,
+        226,
+        width - 470,
+        "Auto tries hardware first, then CPU H.264.",
+        14,
+        DIM,
+    );
+    c.label(48, 263, 140, "Subtitles", -16, TEXT);
+    c.dropdown(
+        [196, 259, 207, 32],
+        &format!("{:?}", o.overlay),
+        Action::Menu(menu::Kind::Subtitles),
+    );
+    c.label(
+        420,
+        264,
+        width - 470,
+        "Optional input and health tracks in the MP4.",
+        14,
+        DIM,
+    );
     c.label(48, 301, 143, "Video format", -16, TEXT);
     for (rect, label, action) in FORMAT {
-        c.button(
+        c.segment(
             rect,
             label,
             action,
             action == Action::Height(o.height) || action == Action::Fps(o.fps),
         );
     }
-    c.label(width - 268, 301, 100, "Subtitles", -16, TEXT);
-    c.button(
-        [width - 156, 298, 108, 30],
-        &format!("{:?}", o.overlay),
-        Action::CycleOverlay,
-        false,
-    );
     c.label(48, 341, 143, "Quality", -16, TEXT);
     for (i, quality) in Quality::ALL.into_iter().enumerate() {
-        c.button(
+        c.segment(
             [196 + i as i32 * 104, 338, 96, 30],
             &format!("{quality:?}"),
             Action::Quality(quality),
@@ -253,7 +260,7 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
         LIME,
     );
     c.label(48, 381, 146, "Game audio", -16, TEXT);
-    c.button(
+    c.segment(
         [196, 378, 80, 30],
         if o.game_audio { "On" } else { "Off" },
         Action::ToggleAudio,
@@ -271,12 +278,12 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
         14,
         DIM,
     );
-    c.button(
+    c.segment(
         [width - 277, 378, 229, 30],
         if o.mask_hud {
-            "Mask upper HUD   On"
+            "Hide player names   On"
         } else {
-            "Mask upper HUD   Off"
+            "Hide player names   Off"
         },
         Action::ToggleMask,
         o.mask_hud,
@@ -319,7 +326,7 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
     let info = if o.mask_hud {
         "The top 22% is covered, including health. Check for other names before sharing."
     } else {
-        "Player names may be visible. Mask upper HUD covers the top 22%, including the health bars."
+        "Hiding names covers the top 22%, including health bars. Check for names elsewhere before sharing."
     };
     c.label(31, 518, w, info, 15, if o.mask_hud { LILAC } else { DIM });
     let status = if o.mode != Mode::Record {

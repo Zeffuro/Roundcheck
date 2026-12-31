@@ -2,6 +2,8 @@
 pub const STEAM_BUILD: u32 = 27491703;
 pub const SHA256: &str = "de928943dc551433b0ea457f9110622447592b5a9bdb9cf62a4cebe968917136";
 
+pub mod replay;
+
 pub mod scene {
     pub const INSTANCE: usize = 0x188;
     pub const MODE: usize = 0x2f0;

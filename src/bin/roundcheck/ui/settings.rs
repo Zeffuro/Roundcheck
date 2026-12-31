@@ -128,6 +128,7 @@ pub(super) enum Overlay {
     Both,
 }
 
+#[cfg(test)]
 impl Overlay {
     pub fn next(self) -> Self {
         match self {
@@ -308,7 +309,7 @@ impl App {
             Action::Fps(fps) => options.fps = fps,
             Action::Quality(quality) => options.quality = quality,
             Action::ToggleAudio => options.game_audio = !options.game_audio,
-            Action::CycleOverlay => options.overlay = options.overlay.next(),
+            Action::Overlay(value) => options.overlay = value,
             _ => return Ok(()),
         }
         if !self.preview {

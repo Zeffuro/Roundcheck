@@ -6,7 +6,7 @@ pub(super) use roundcheck::Notation;
 
 pub(super) trait Preferences: Sized {
     fn load() -> Self;
-    fn cycle(&mut self, preview: bool) -> Outcome<()>;
+    fn set(&mut self, value: Notation, preview: bool) -> Outcome<()>;
 }
 
 impl Preferences for Notation {
@@ -19,18 +19,14 @@ impl Preferences for Notation {
         }
     }
 
-    fn cycle(&mut self, preview: bool) -> Outcome<()> {
-        *self = match self {
-            Self::Numpad => Self::Arrows,
-            Self::Arrows => Self::Words,
-            Self::Words => Self::Numpad,
-        };
+    fn set(&mut self, value: Notation, preview: bool) -> Outcome<()> {
         if !preview {
             let dir = local()?.join("Roundcheck");
             std::fs::create_dir_all(&dir)
-                .and_then(|_| std::fs::write(dir.join("notation.txt"), self.label()))
+                .and_then(|_| std::fs::write(dir.join("notation.txt"), value.label()))
                 .map_err(|e| e.to_string())?;
         }
+        *self = value;
         Ok(())
     }
 }
@@ -41,6 +37,17 @@ pub(super) fn index(x: i32, width: i32, last: usize) -> usize {
 }
 
 impl App {
+    pub(super) fn cursor_frame(&self) -> Option<u32> {
+        let slot = self.slots.get(self.selected)?;
+        self.linked_log()?
+            .input_frame(&slot.id, self.sample)
+            .filter(|&f| f <= self.last_frame())
+    }
+    pub(super) fn sync_cursor(&mut self) {
+        if let Some(f) = self.cursor_frame() {
+            self.frame = f
+        }
+    }
     pub(super) fn last_frame(&self) -> u32 {
         self.runs
             .iter()
@@ -54,9 +61,11 @@ impl App {
         let Some([left, _, width, _]) = self.drag else {
             return;
         };
+        self.positioned = true;
         if self.tab == Section::FrameLog {
             let Some(log) = self.log.as_ref() else { return };
             self.sample = index(x - left, width, log.samples.len().saturating_sub(1));
+            self.sync_cursor();
             self.seek_player();
         } else {
             self.frame = index(x - left, width, self.last_frame() as usize) as u32;
@@ -130,15 +139,18 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
         return;
     }
     let total = a.last_frame() + 1;
+    let logged = a.linked_log().is_some();
+    let track = if logged { 295 } else { 262 };
+    let rows = if logged { 322 } else { 293 };
     let linked = a
         .log
         .as_ref()
         .and_then(|log| log.clock_sample(&a.slots[a.selected].id, a.frame, a.sample));
-    if let Some(index) = linked {
+    if linked.is_some() {
         c.button(
             [x + w - 386, 222, 112, 30],
             "Frame log",
-            LogJump(index as u32),
+            Tab(Section::FrameLog),
             false,
         );
     }
@@ -154,17 +166,16 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
         -17,
         TEXT,
     );
-    c.button(
+    c.dropdown(
         [x + w - 266, 222, 107, 30],
         a.notation.label(),
-        CycleNotation,
-        false,
+        NotationMenu,
     );
     c.button([x + w - 150, 222, 62, 30], "−1 f", Step(-1), false);
     c.button([x + w - 80, 222, 62, 30], "+1 f", Step(1), false);
     for (i, color) in [LIME, LILAC].into_iter().enumerate() {
         let runs = &a.runs[i];
-        overview(c, runs, left, 262 + 15 * i as i32, width, total, color);
+        overview(c, runs, left, track + 14 * i as i32, width, total, color);
         if let Some(log) = a.linked_log() {
             for drop in &a.meter.data.health[i].drops {
                 if let Some(frame) = log.input_frame(&a.slots[a.selected].id, drop.index as usize)
@@ -172,11 +183,11 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
                 {
                     let at = (u64::from(frame) * (width - 1) as u64 / u64::from((total - 1).max(1)))
                         as i32;
-                    c.fill([left + at, 259 + 15 * i as i32, 2, 7], 0xff9666);
+                    c.fill([left + at, track - 2 + 14 * i as i32, 2, 7], 0xff9666);
                 }
             }
         }
-        let y = 293 + 42 * i as i32;
+        let y = rows + if logged { 35 } else { 42 } * i as i32;
         c.label(left, y, 28, if i == 0 { "P1" } else { "P2" }, -14, color);
         let idx = runs.partition_point(|r| r.1 <= a.frame);
         if let Some(&(from, to, mask)) = runs.get(idx).filter(|r| r.0 <= a.frame) {
@@ -201,7 +212,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
                 .as_ref()
                 .and_then(|log| log.facing(&a.slots[a.selected].id, i, from));
             let text = hint(runs, from, a.reference.rows(i), facing);
-            c.label(left + 34, y + 21, width - 34, &text, 13, color);
+            c.label(left + 34, y + 18, width - 34, &text, 13, color);
         } else {
             c.label(
                 left + 34,
@@ -214,8 +225,12 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
         }
     }
     let cursor = (u64::from(a.frame) * (width - 1) as u64 / u64::from((total - 1).max(1))) as i32;
-    c.fill([left + cursor, 258, 2, 35], TEXT);
-    c.hits.push(([left, 255, width, 40], Seek));
+    c.fill([left + cursor, track - 1, 2, 28], TEXT);
+    c.hits
+        .push(([left, 255, width, if logged { 66 } else { 40 }], Seek));
+    if a.linked_log().is_some() {
+        landmarks::timeline(a, c, [left, 255, width, 40]);
+    }
     let runs = &a.runs[side];
     if runs.is_empty() {
         c.label(
@@ -252,8 +267,9 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
     let start = idx.saturating_sub(n / 2).min(runs.len().saturating_sub(n));
     let step = (width + 6) / n as i32;
     let color = if side == 0 { LIME } else { LILAC };
+    let top = if logged { 395 } else { 380 };
     for (j, &(from, to, mask)) in runs.iter().skip(start).take(n).enumerate() {
-        let b = [left + j as i32 * step, 380, step - 6, 49];
+        let b = [left + j as i32 * step, top, step - 6, 429 - top];
         let active = start + j == idx;
         c.panel(
             b,
@@ -265,13 +281,18 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
             if active { color } else { LINE },
         );
         c.center(
-            [b[0] + 3, 381, b[2] - 6, 25],
+            [b[0] + 3, top, b[2] - 6, if logged { 18 } else { 25 }],
             &a.notation.describe(mask),
             -15,
             if active { color } else { TEXT },
         );
         c.center(
-            [b[0] + 2, 405, b[2] - 4, 22],
+            [
+                b[0] + 2,
+                if logged { 411 } else { 405 },
+                b[2] - 4,
+                if logged { 18 } else { 22 },
+            ],
             &format!("{from}    {} f", to - from),
             12,
             DIM,

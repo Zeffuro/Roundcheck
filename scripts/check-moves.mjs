@@ -101,7 +101,12 @@ function checkDustloop(moves, state, input, name) {
 }
 
 const fighters = await roster('src/catalog.rs', 'CHARACTERS')
-const names = await roster('src/bin/roundcheck/moves.rs', 'ROSTER')
+const manifest = JSON.parse(await local('data/roster.json'))
+assert.equal(manifest.version, 1)
+assert(manifest.characters.every((f, i) => f.id === i))
+const prefix = manifest.characters.slice(0, fighters.length)
+assert.deepEqual(prefix.map(f => f.name), fighters)
+const names = prefix.map(f => f.dustloop)
 assert.equal(fighters.length, names.length)
 const bookSource = await local('src/bin/roundcheck/log/moves/book.rs')
 const book = bookSource.split('const MOVES:')[1].split('= &[')[1]
@@ -123,8 +128,26 @@ const rows = [...book.matchAll(pattern)]
 const hints = (await local('src/bin/roundcheck/log/moves/hints.rs')).split('= &[')[1]
 assert.equal(hints.replace(pattern, '').trim(), '];', 'unparsed hint')
 const inferred = [...hints.matchAll(pattern)]
-let uncovered = 0
-for (const [, fighter] of rows) assert(fighters.includes(fighter))
+const reviewed = {
+  'A.B.A': ['ABA_SP1_Land', 'ABA_SP3', 'ABA_SP5', 'ABA_SP5_Moroha', 'ABA_SP6', 'ABA_SP6_Moroha'],
+  Ky: ['Lightning'],
+  Unika: ['UNI_SP00_Edge', 'UNI_SP03_Dipper', 'UNI_SP04_Sever', 'UNI_SP05_Slash', 'UNI_ULT00_MDBuster'],
+  Faust: ['NiceShot'],
+}
+const followUps = {
+  'Faust NmlAtk5D2nd': '5HH',
+  'Bridget NmlAtk5D_2nd': 'H',
+  'Unika NmlAtkC_2C': 'S~2S',
+  'Unika NmlAtkD_2D': 'H~2H',
+  'Unika NmlAtkD_5D': 'H~5H',
+}
+const totals = {hint: 0, additional: 0, nonmove: 0}
+function gapKind(state, move, tentative) {
+  if (tentative.has(state)) return 'hint'
+  if (/exe(?:_Far)?$/i.test(state) || move.category === 'other' && move.flags.includes('nonattack')) return 'nonmove'
+  return 'additional'
+}
+for (const [, fighter] of [...rows, ...inferred]) assert(fighters.includes(fighter))
 for (const [id, fighter] of fighters.entries()) {
   const moves = dust.get(names[id])
   assert(moves?.has('6D or 4D') && moves.has('j.6D or j.4D'), fighter)
@@ -143,7 +166,10 @@ for (const [id, fighter] of fighters.entries()) {
   const source = data.moves[character]
   const code = Object.keys(data.characters.codes).find(k => data.characters.codes[k] === character)
   const selected = rows.filter(([, f]) => f === fighter)
-  for (const [, , state, input, name] of inferred.filter(([, f]) => f === fighter)) {
+  const possible = inferred.filter(([, f]) => f === fighter)
+  const tentative = new Set(possible.map(r => r[2]))
+  assert.equal(tentative.size, possible.length)
+  for (const [, , state, input, name] of possible) {
     assert(source[state].flags.includes('inferred'), state)
     assert.equal(source[state].notation, input, state)
     assert(!selected.some(r => r[2] === state), state)
@@ -154,6 +180,18 @@ for (const [id, fighter] of fighters.entries()) {
     }
   }
   for (const [, , state, input, name] of selected) {
+    const normal = followUps[fighter + ' ' + state]
+    if (normal) {
+      assert.equal(input, normal)
+      assert.deepEqual([...moves.get(input)], [''], state)
+      assert.equal(name, (input.split('~')[1] ?? '5H') + ' follow-up')
+      if (fighter === 'Unika') {
+        assert.equal(source[state].category, 'command normal')
+        assert.equal(source[state].notation, input.slice(1))
+      }
+      counts.followUp = (counts.followUp ?? 0) + 1
+      continue
+    }
     checkDustloop(moves, state, input, name)
     let kind = 'StriveLabs'
     if (fighter === 'Ragna') {
@@ -165,8 +203,15 @@ for (const [id, fighter] of fighters.entries()) {
       let notation = move.notation.replace('spell', '236X').replace('~X~', '~P/K~')
         .replace('[4]6H~P', '[4]6H P').replace('214K~H', '214K H')
       if (state.startsWith('KSMH_')) notation = notation.replace('~', ' ')
+      if (fighter === 'Faust' && state === 'NiceShot') notation = notation.replaceAll('~', ' ')
       assert.equal(input, notation, state)
-      kind = evidence(code, state, move, effects)
+      if (reviewed[fighter]?.includes(state)) {
+        assert(move.flags.includes('inferred') && move.category === (state === 'UNI_ULT00_MDBuster' ? 'super' : 'special'), state)
+        assert.equal(move.name.replace(' (from Pull Back)', ''), name, state)
+        kind = 'observed'
+      } else {
+        kind = evidence(code, state, move, effects)
+      }
     }
     counts[kind] = (counts[kind] ?? 0) + 1
   }
@@ -174,10 +219,23 @@ for (const [id, fighter] of fighters.entries()) {
     console.log(fighter, selected.length, 'mapped, absent from Lab')
     continue
   }
-  const missing = Object.keys(source).filter(state => !selected.some(r => r[2] === state))
-  uncovered += missing.length
-  console.log(fighter, selected.length, 'mapped,', missing.length, 'other Lab states',
-    process.argv.includes('--gaps') ? missing.join(' ') : '')
+  const mapped = new Set(selected.map(r => r[2]))
+  const groups = {hint: [], additional: [], nonmove: []}
+  for (const [state, move] of Object.entries(source)) {
+    if (!mapped.has(state)) groups[gapKind(state, move, tentative)].push(state)
+  }
+  console.log(fighter, selected.length, 'mapped,', ...Object.keys(groups).map(k => groups[k].length + ' ' + k))
+  for (const [kind, states] of Object.entries(groups)) {
+    totals[kind] += states.length
+    if (states.length && process.argv.includes('--gaps')) console.log(' ', kind, ...states)
+  }
 }
-console.log(rows.length, 'character states,', uncovered, 'other Lab states', counts)
-console.log(inferred.length, 'possible labels among those other states, excluded from move counts')
+assert.equal(totals.hint, inferred.length)
+assert.equal(counts.observed, Object.values(reviewed).flat().length)
+assert.equal(counts.followUp, Object.keys(followUps).length)
+console.log(rows.length, 'character states', counts)
+console.log(totals.hint + totals.additional + totals.nonmove, 'other Lab states', totals)
+console.log('Hints are tentative labels. Additional states need review. Nonmove covers execution phases and nonattack utility states. All three are excluded from move counts.')
+console.log('Corroborated means an inferred Lab input has a matching move declaration in Strive Plus. Modified scripts alone cannot establish retail behavior.')
+console.log('Observed and followUp use manually reviewed retail transitions and inputs with Dustloop command checks. Counts describe state mappings, not hits.')
+console.log('This audit checks reference data only. It cannot reproduce gameplay evidence or promote states.')

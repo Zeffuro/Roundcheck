@@ -1,12 +1,18 @@
 mod book;
 mod hints;
 
-pub(crate) fn hint(character: Option<u8>, name: &str) -> Option<&'static str> {
-    let fighter = *roundcheck::CHARACTERS.get(usize::from(character?))?;
-    let i = hints::HINTS
+type Entry = (&'static str, &'static str, &'static str);
+
+fn lookup(table: &[Entry], fighter: &str, name: &str) -> Option<&'static str> {
+    let i = table
         .binary_search_by_key(&(fighter, name), |&(c, s, _)| (c, s))
         .ok()?;
-    Some(hints::HINTS[i].2)
+    Some(table[i].2)
+}
+
+pub(crate) fn hint(character: Option<u8>, name: &str) -> Option<&'static str> {
+    let fighter = roundcheck::CHARACTERS.get(usize::from(character?))?;
+    lookup(hints::HINTS, fighter, name)
 }
 
 fn normal(fighter: Option<&str>, name: &str) -> Option<&'static str> {
@@ -64,10 +70,7 @@ pub(crate) fn label(character: Option<u8>, name: &str) -> Option<String> {
     {
         return Some(format!("JR {attack}"));
     }
-    let index = book::MOVES
-        .binary_search_by_key(&(character, name), |&(fighter, state, _)| (fighter, state))
-        .ok()?;
-    Some(book::MOVES[index].2.to_owned())
+    lookup(book::MOVES, character, name).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -200,6 +203,69 @@ mod tests {
         assert_eq!(usage.moves[1].total, 2);
         assert_eq!(usage.moves[1].rows[1].label, "41236H~H  Kabari Followup");
         assert_eq!(usage.moves[1].rows[1].indices, [2]);
+    }
+
+    #[test]
+    fn reviewed_follow_ups_require_the_right_fighter_and_exact_state() {
+        for (seat, state, expected) in [
+            (6, "NmlAtk5D2nd", "5HH  5H follow-up"),
+            (20, "NmlAtk5D_2nd", "H  5H follow-up"),
+            (30, "NmlAtkC_2C", "S~2S  2S follow-up"),
+            (30, "NmlAtkD_2D", "H~2H  2H follow-up"),
+            (30, "NmlAtkD_5D", "H~5H  5H follow-up"),
+            (6, "NiceShot", "41236K 4 H  Hole in One!"),
+        ] {
+            assert_eq!(label(Some(seat), state).as_deref(), Some(expected));
+            assert_eq!(label(None, state), None);
+            assert_eq!(label(Some(1), state), None);
+            assert_eq!(label(Some(seat), &format!("{state}_exe")), None);
+        }
+        assert_eq!(label(Some(20), "NmlAtk5D2nd"), None);
+        assert_eq!(label(Some(6), "NmlAtk5D_2nd"), None);
+        assert_eq!(label(Some(30), "NmlAtkC_5C"), None);
+        assert_eq!(label(Some(6), "NiceShot_NoHasei"), None);
+        assert_eq!(label(Some(6), "Hikimodoshi"), None);
+    }
+
+    #[test]
+    fn reviewed_starts_skip_execution_recovery_and_unconfirmed_variants() {
+        let csv = "qpc,qpc_freq,round,game_frame,p1_hp,p2_hp,p1_act,p2_act
+1,60,1,1,420,420,ABA_SP1_Land,UNI_SP03_Dipper
+2,60,1,2,420,420,ABA_SP1_Land_exe,UNI_SP03_Dipper
+3,60,1,3,420,420,ABA_Moroha_End,UNI_SP00_Edge
+4,60,1,4,420,420,ABA_SP5_Moroha,UNI_SP04_Sever
+5,60,1,5,420,420,ABA_SP6_Moroha,UNI_ULT00_MDBuster_exe
+6,60,1,6,420,420,ABA_SP1_Air,UNI_SP05_Slash";
+        let mut log = crate::log::parse(csv.as_bytes(), true).unwrap();
+        log.characters = Some([26, 30]);
+        let summary = crate::log::usage::analyze(&log);
+        for (seat, indices) in [&[0, 3, 4][..], &[0, 2, 3, 5][..]].into_iter().enumerate() {
+            let meter = &summary.moves[seat];
+            assert_eq!(meter.total, indices.len());
+            assert_eq!(
+                meter
+                    .rows
+                    .iter()
+                    .flat_map(|r| &r.indices)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                indices
+            );
+        }
+        assert_eq!(
+            label(Some(30), "UNI_SP00_Edge").as_deref(),
+            Some("236H  A.M.T.G. Streak")
+        );
+        assert_eq!(
+            label(Some(30), "UNI_ULT00_MDBuster").as_deref(),
+            Some("632146S  Megadeath Buster")
+        );
+        assert_eq!(
+            label(Some(1), "Lightning").as_deref(),
+            Some("214P  Lightning Strike")
+        );
+        assert!(hint(Some(26), "ABA_SP1_Air").is_some());
+        assert!(hint(Some(26), "ABA_SP1_Land").is_none());
     }
 
     #[test]

@@ -14,9 +14,12 @@ use windows_sys::Win32::{
 const JOB: &str = "Roundcheck/direct/job.json";
 use roundcheck::{
     replay_loader::{LOAD_SIZE, REPLAY_OFFSET},
-    strive::{direct, scene},
+    strive::{
+        direct,
+        replay::{INFO_OFFSET, request},
+        scene,
+    },
 };
-const REPLAY_SIZE: usize = LOAD_SIZE - REPLAY_OFFSET;
 
 #[derive(serde::Deserialize)]
 struct Job {
@@ -90,50 +93,25 @@ fn resolve() -> Result<Api, &'static str> {
 unsafe fn submit(api: &Api, load: &[u8], prepared_request: &[u8]) -> bool {
     (api.alloc)();
     let buffer = *(api.load_buffer as *const usize);
-    if buffer == 0 || load.len() != LOAD_SIZE || prepared_request.len() != 0x200 {
+    if buffer == 0 || load.len() != LOAD_SIZE || prepared_request.len() != request::SIZE {
         return false;
     }
     std::ptr::copy_nonoverlapping(
-        load.as_ptr().add(8),
-        (buffer as *mut u8).add(8),
-        REPLAY_OFFSET - 8,
+        load.as_ptr().add(INFO_OFFSET),
+        (buffer as *mut u8).add(INFO_OFFSET),
+        LOAD_SIZE - INFO_OFFSET,
     );
-    std::ptr::copy_nonoverlapping(
-        load.as_ptr().add(REPLAY_OFFSET),
-        (buffer as *mut u8).add(REPLAY_OFFSET),
-        REPLAY_SIZE,
-    );
-    let mut request = [0u8; 0x200];
+    let mut request = [0u8; request::SIZE];
     (api.ctor)(request.as_mut_ptr());
-    request[0xc0..0xc8].fill(0);
-    for side in 0..2 {
-        for member in 0..3 {
-            let replay_offset = REPLAY_OFFSET + 0x10 + side * 0x48 + member * 0x18;
-            let request_offset = 0x0c + side * 0x48 + member * 0x18;
-            let pi = load.as_ptr().add(replay_offset);
-            let slot = request.as_mut_ptr().add(request_offset);
-            *(slot.add(8) as *mut i32) = 0;
-            if member == 0 && *pi != 0x3f {
-                *(slot as *mut i32) = i32::from(*pi);
-                *(slot.add(4) as *mut i32) = i32::from(*(pi.add(1) as *const i8));
-                *(slot.add(0xC) as *mut i32) = i32::from(*pi.add(4));
-            } else {
-                *(slot as *mut i32) = api.empty_character;
-                *(slot.add(4) as *mut i32) = 0;
-                *(slot.add(0xC) as *mut i32) = 0;
-            }
-            *(slot.add(0x10) as *mut i32) = i32::from(*pi.add(6));
-            *slot.add(0x14) = *pi.add(8);
-        }
+    if roundcheck::replay_loader::fill_request(
+        &mut request,
+        &load[REPLAY_OFFSET..],
+        api.empty_character,
+    )
+    .is_err()
+    {
+        return false;
     }
-    *(request.as_mut_ptr().add(0x08) as *mut i32) = 0x25;
-    *(request.as_mut_ptr().add(0xB8) as *mut i32) = i32::from(scene::REPLAY);
-    *(request.as_mut_ptr().add(0xA0) as *mut i32) =
-        i32::from(*load.as_ptr().add(REPLAY_OFFSET + 1));
-    *(request.as_mut_ptr().add(0x9C) as *mut i32) = i32::from(u16::from_le_bytes([
-        *load.as_ptr().add(REPLAY_OFFSET + 4),
-        *load.as_ptr().add(REPLAY_OFFSET + 5),
-    ]));
     let Some((game_common, mode, old)) = game_mode(api) else {
         return false;
     };

@@ -34,7 +34,7 @@ impl Drop for Portraits {
 impl Portraits {
     pub fn new(hwnd: HWND) -> Self {
         let mut images = Self {
-            bitmaps: vec![null_mut(); roundcheck::CHARACTERS.len()],
+            bitmaps: vec![null_mut(); crate::roster::all().len()],
             updates: None,
             manual: false,
             faces: !matches!(
@@ -93,10 +93,10 @@ impl Portraits {
                 return;
             }
             let load = || {
-                for id in 0..roundcheck::CHARACTERS.len() {
-                    let file = icons::path(&dir, id, faces);
+                for id in 0..crate::roster::all().len() {
+                    let (file, portrait) = icons::asset(&dir, id, faces);
                     if let Ok(bytes) =
-                        std::fs::File::open(file).and_then(|f| icons::read_image(f, faces))
+                        std::fs::File::open(file).and_then(|f| icons::read_image(f, portrait))
                         && let Some(data) = thumbnail(&bytes)
                         && tx.send(Update::Image(id, data)).is_err()
                     {
@@ -165,9 +165,7 @@ impl Portraits {
     pub fn draw(&self, c: &mut Canvas, name: &str, x: i32, y: i32, size: i32, edge: u32) {
         c.fill([x, y, size, size], edge);
         c.fill([x + 1, y + 1, size - 2, size - 2], BG);
-        let image = roundcheck::CHARACTERS
-            .iter()
-            .position(|&n| n == name)
+        let image = crate::roster::id(name)
             .map(|id| self.bitmaps[id])
             .unwrap_or(null_mut());
         if image.is_null() {

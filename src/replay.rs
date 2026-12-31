@@ -4,11 +4,10 @@ use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_zlib_with_limit};
 use std::fmt;
 
 pub const MAX_SAVE_SIZE: usize = 8 * 1024 * 1024;
-pub const REPLAY_SIZE: usize = 0xD542C;
+pub use crate::strive::replay::REPLAY_SIZE;
+use crate::strive::replay::{MAX_RUNS, RUN_OFFSET, TEAM_SIZE, saved};
 const HEADER_SIZE: usize = 16;
 const SAVE_KEY: &[u8; 32] = b"uzJnRV7u5P0JOnIzSmXExWOd83vpm9am";
-const RUN_OFFSET: usize = 0x252C;
-const MAX_RUNS: usize = 36_000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DecodeError {
@@ -98,9 +97,9 @@ pub fn decode_replay(bytes: &[u8]) -> Result<DecodedReplay, DecodeError> {
     }
     let runs = frame_runs(&raw[RUN_OFFSET..]);
     let metadata = ReplayMetadata {
-        stage: raw[1],
-        characters: [raw[0x10], raw[0x58]],
-        battle_version: i32::from_le_bytes(raw[0xA0..0xA4].try_into().unwrap()),
+        stage: raw[saved::STAGE],
+        characters: [raw[saved::PLAYERS], raw[saved::PLAYERS + TEAM_SIZE]],
+        battle_version: i32::from_le_bytes(raw[saved::VERSION..][..4].try_into().unwrap()),
         total_frames: runs.iter().map(|run| u32::from(run.count)).sum(),
     };
     Ok(DecodedReplay {
@@ -119,6 +118,9 @@ impl DecodedReplay {
 }
 
 fn frame_runs(bytes: &[u8]) -> Vec<FrameRun> {
+    runs(bytes).collect()
+}
+pub(crate) fn runs(bytes: &[u8]) -> impl Iterator<Item = FrameRun> + '_ {
     bytes
         .as_chunks::<4>()
         .0
@@ -129,7 +131,6 @@ fn frame_runs(bytes: &[u8]) -> Vec<FrameRun> {
             count: u16::from_le_bytes([c, d]),
         })
         .take_while(|run| run.key != 0 || run.count != 0)
-        .collect()
 }
 
 #[cfg(test)]

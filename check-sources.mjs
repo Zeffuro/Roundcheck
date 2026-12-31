@@ -5,16 +5,9 @@ const root=new URL('./',import.meta.url)
 const news='https://www.guiltygear.com/ggst/en/news/post-category/patch/'
 const characters='https://raw.githubusercontent.com/nemasu/puddle-farm/master/frontend/src/lib/ladder-characters.ts'
 const known = {patch: '2.05', battle: '5.05', notes: 'https://www.guiltygear.com/ggst/en/news/post-5597/'}
-const roster = {
-  SO: 'Sol', KY: 'Ky', MA: 'May', AX: 'Axl', CH: 'Chipp',
-  PO: 'Potemkin', FA: 'Faust', MI: 'Millia', ZA: 'Zato', RA: 'Ramlethal',
-  LE: 'Leo', NA: 'Nagoriyuki', GI: 'Giovanna', AN: 'Anji', IN: 'Ino',
-  GO: 'Goldlewis', JC: 'Jacko', HA: 'HappyChaos', BA: 'Baiken', TE: 'Testament',
-  BI: 'Bridget', SI: 'Sin', BE: 'Bedman?', AS: 'Asuka', JN: 'Johnny',
-  EL: 'Elphelt', AB: 'A.B.A', SL: 'Slayer', DI: 'Dizzy', VE: 'Venom',
-  UN: 'Unika', LU: 'Lucy', JA: 'Jam', RK: 'Robo-Ky', RG: 'Ragna'
-}
 const local=path=>readFile(new URL(path,root),'utf8')
+const manifest=JSON.parse(await local('data/roster.json'))
+const fighters=manifest.characters
 async function load(url) {
   const response=await fetch(url,{signal:AbortSignal.timeout(15000)})
   if(!response.ok)throw Error(url+' returned '+response.status)
@@ -39,11 +32,11 @@ async function checkPatch() {
 }
 async function checkRoster() {
   const names = await rustArray('src/catalog.rs', 'CHARACTERS')
-  if (names.join() !== Object.values(roster).join())
-    throw Error('Review the character order in src/catalog.rs and check-sources.mjs.')
+  if(manifest.version!==1 || fighters.some((f,i)=>f.id!==i) || names.some((n,i)=>n!==fighters[i]?.name))
+    throw Error('Review the roster IDs and core character prefix in data/roster.json.')
   const remote=await load(characters)
   const codes=[...remote.matchAll(/^  ([A-Z]{2}): \{\s*en:/gm)].map(m=>m[1]).sort()
-  const supported=Object.keys(roster).sort()
+  const supported=fighters.map(f=>f.puddle).filter(Boolean).sort()
   console.log('Roster codes',codes.length,'upstream,',supported.length,'local')
   if(!codes.length || codes.join()!==supported.join())throw Error('Review character codes and catalogue mappings. Upstream codes: '+codes.join(' '))
 }
@@ -64,19 +57,19 @@ async function checkPortraits() {
   const page=await load('https://www.guiltygear.com/ggst/en/character/')
   const cards=[...page.matchAll(/<a\s+[^>]*href="(?:https:\/\/www\.guiltygear\.com)?\/ggst\/en\/character\/([\w-]+)\/"[^>]*>([\s\S]*?)<\/a>/g)]
   const keys=cards.filter(([, ,body])=>/src="(?:https:\/\/www\.guiltygear\.com)?\/ggst\/en\/wordpress\/wp-content\/uploads\/[\w./-]+\.jpg"/.test(body)).map(m=>m[1])
-  compare('Portraits',await rustArray('src/bin/roundcheck/icons/roster.rs','SLUGS'),keys)
+  compare('Portraits',fighters.map(f=>f.slug),keys)
 }
 async function checkMinis() {
   const kit=await load('https://www.guiltygear.com/ggst/en/fankit/')
-  const suffixes=await rustArray('src/bin/roundcheck/icons.rs','SUFFIXES')
-  const missing=suffixes.map((s,i)=>String(i+1).padStart(2,'0')+'_chibi_'+s+'.png').filter(name=>!kit.includes('/fankit/'+name))
+  const suffixes=fighters.filter(f=>f.mini!=null)
+  const missing=suffixes.map(f=>String(f.id+1).padStart(2,'0')+'_chibi_'+f.mini+'.png').filter(name=>!kit.includes('/fankit/'+name))
   if(missing.length)throw Error('Missing mini characters '+missing.join(', '))
   console.log('Mini characters',suffixes.length)
 }
 async function checkMoves() {
   const data=await load('https://www.dustloop.com/wiki/api.php?action=cargoquery&tables=MoveData_GGST&fields=chara&group_by=chara&limit=100&format=json')
   const names=JSON.parse(data).cargoquery.map(row=>row.title.chara)
-  compare('Dustloop move lists',await rustArray('src/bin/roundcheck/moves.rs','ROSTER'),names)
+  compare('Dustloop move lists',fighters.map(f=>f.dustloop),names)
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   for(const check of [checkPatch,checkRoster,checkPortraits,checkMinis,checkMoves]) {

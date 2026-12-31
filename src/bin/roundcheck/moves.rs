@@ -6,43 +6,6 @@ use std::{
     time::Duration,
 };
 
-const ROSTER: [&str; 35] = [
-    "Sol Badguy",
-    "Ky Kiske",
-    "May",
-    "Axl Low",
-    "Chipp Zanuff",
-    "Potemkin",
-    "Faust",
-    "Millia Rage",
-    "Zato-1",
-    "Ramlethal Valentine",
-    "Leo Whitefang",
-    "Nagoriyuki",
-    "Giovanna",
-    "Anji Mito",
-    "I-No",
-    "Goldlewis Dickinson",
-    "Jack-O",
-    "Happy Chaos",
-    "Baiken",
-    "Testament",
-    "Bridget",
-    "Sin Kiske",
-    "Bedman",
-    "Asuka R",
-    "Johnny",
-    "Elphelt Valentine",
-    "A.B.A",
-    "Slayer",
-    "Queen Dizzy",
-    "Venom",
-    "Unika",
-    "Lucy",
-    "Jam Kuradoberi",
-    "Robo-Ky",
-    "Ragna the Bloodedge",
-];
 const TTL: Duration = Duration::from_secs(7 * 86400);
 const MAX_BYTES: usize = 2 << 20;
 
@@ -136,7 +99,8 @@ fn save_cache(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn cached(id: usize, dir: &Path) -> Option<Book> {
-    read_cache(&dir.join(format!("dustloop-{id}.json")), ROSTER.get(id)?).map(|(book, _)| book)
+    let character = &crate::roster::all().get(id)?.dustloop;
+    read_cache(&dir.join(format!("dustloop-{id}.json")), character).map(|(book, _)| book)
 }
 
 pub fn load(id: usize, dir: &Path, force: bool) -> Result<Book, String> {
@@ -149,7 +113,10 @@ fn load_with(
     force: bool,
     fetch: impl FnOnce(&str) -> Result<Vec<u8>, String>,
 ) -> Result<Book, String> {
-    let character = *ROSTER.get(id).ok_or("Unknown character ID.")?;
+    let character = &crate::roster::all()
+        .get(id)
+        .ok_or("Unknown character ID.")?
+        .dustloop;
     let path = dir.join(format!("dustloop-{id}.json"));
     let fallback = match read_cache(&path, character) {
         Some((book, true)) if !force => return Ok(book),
@@ -198,7 +165,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_ids_before_fetch() {
-        for id in [35, usize::MAX] {
+        for id in [crate::roster::all().len(), usize::MAX] {
             assert!(load_with(id, Path::new(""), false, |_| panic!()).is_err());
         }
     }

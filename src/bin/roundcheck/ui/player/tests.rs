@@ -60,10 +60,134 @@ fn seek_pauses_skips_preroll_and_drops_stale_results() {
     assert_eq!(player.next, 3988);
     assert_eq!(player.position, 3989);
     assert!(player.pixels().is_none());
+    assert_eq!(player.displayed.as_deref().unwrap(), &[1]);
     assert!(tx.send(Ok(Some(vec![2]))).is_err());
     player.close();
+    assert!(player.displayed.is_none());
     player.toggle();
     assert!(!player.visible() && !player.playing() && !player.loading());
+}
+
+#[test]
+fn scrub_keeps_the_selected_frame_through_preroll_and_decoder_failure() {
+    let (mut player, tx) = scheduled();
+    for frame in 0..=3 {
+        tx.send(Ok(Some(vec![frame]))).unwrap();
+    }
+    player.seek(3.0 / 60.0);
+    player.tick();
+    player.seek(1.0 / 60.0);
+    player.seek(61.0 / 60.0);
+    assert!(player.loading());
+    assert_eq!(player.displayed.as_deref().unwrap(), &[1]);
+    let (tx, frames) = mpsc::channel();
+    player.stream = Some(decoder::fixture(frames));
+    tx.send(Ok(Some(vec![60]))).unwrap();
+    player.tick();
+    assert!(player.loading());
+    assert_eq!(player.displayed.as_deref().unwrap(), &[1]);
+    tx.send(Err("Decode failed.")).unwrap();
+    player.tick();
+    assert_eq!(player.error, Some("Decode failed."));
+    assert_eq!(player.displayed.as_deref().unwrap(), &[1]);
+    player.open("other".into(), 0.0);
+    assert!(player.displayed.is_none());
+}
+
+#[test]
+fn continuous_scrub_can_paint_an_intermediate_frame_without_moving_the_cursor() {
+    let (mut player, tx) = scheduled();
+    let now = Instant::now();
+    player.next_start = Some(now + SEEK_INTERVAL);
+    player.seek_at(70, now);
+    player.seek_at(99, now + Duration::from_millis(20));
+    tx.send(Ok(Some(vec![0]))).unwrap();
+    assert_eq!(player.tick_at(now + Duration::from_millis(25)), None);
+    assert_eq!(player.displayed.as_deref().unwrap(), &[0]);
+    assert!(player.loading());
+    assert_eq!((player.position, player.next), (99, 98));
+    player.seek_at(201, now + Duration::from_millis(70));
+    player.tick_at(now + Duration::from_millis(79));
+    assert!(player.worker.is_none());
+    player.tick_at(now + SEEK_INTERVAL);
+    assert!(player.worker.is_some());
+    assert_eq!((player.position, player.next), (201, 200));
+    player.worker.take().unwrap().join().unwrap();
+}
+
+#[test]
+fn idle_pointer_flushes_the_last_target_even_if_the_decoder_is_stalled() {
+    let (mut player, tx) = scheduled();
+    let now = Instant::now();
+    player.seek_at(20, now);
+    player.seek_at(81, now + Duration::from_millis(30));
+    player.tick_at(now + SEEK_INTERVAL);
+    assert_eq!(player.position, 0);
+    player.tick_at(now + SEEK_INTERVAL + Duration::from_millis(30));
+    assert!(tx.send(Ok(Some(vec![0]))).is_err());
+    assert_eq!((player.position, player.next), (81, 80));
+    player.worker.take().unwrap().join().unwrap();
+}
+
+#[test]
+fn failed_intermediate_seek_does_not_cancel_the_final_one() {
+    let (mut player, tx) = scheduled();
+    let now = Instant::now();
+    player.seek_at(55, now);
+    tx.send(Err("Decode failed.")).unwrap();
+    assert_eq!(player.tick_at(now), None);
+    assert!(player.error.is_none() && player.loading());
+    assert_eq!(player.position, 55);
+    let (tx, frames) = mpsc::channel();
+    player.stream = Some(decoder::fixture(frames));
+    for frame in [54, 55] {
+        tx.send(Ok(Some(vec![frame]))).unwrap();
+    }
+    assert_eq!(player.tick(), None);
+    assert_eq!(player.displayed.as_deref().unwrap(), &[55]);
+    assert!(!player.loading());
+}
+
+#[test]
+fn speed_changes_preserve_position_and_return_media_time() {
+    let (mut player, tx) = scheduled();
+    for frame in 0..=6 {
+        tx.send(Ok(Some(vec![frame]))).unwrap();
+    }
+    player.toggle_speed();
+    assert_eq!(player.speed_label(), "0.5x");
+    assert!(!player.playing());
+    player.toggle();
+    let start = Instant::now();
+    player.tick_at(start);
+    assert_eq!(
+        player.tick_at(start + Duration::from_millis(70)),
+        Some(2.0 / 60.0)
+    );
+    player.toggle_speed();
+    assert_eq!(player.speed_label(), "1x");
+    let now = start + Duration::from_millis(80);
+    assert_eq!(player.tick_at(now), None);
+    assert_eq!(
+        player.tick_at(now + Duration::from_millis(70)),
+        Some(6.0 / 60.0)
+    );
+}
+
+#[test]
+fn hide_survives_navigation_until_an_explicit_open_or_log_change() {
+    let (mut player, _) = scheduled();
+    assert!(!player.can_auto_open());
+    player.hide();
+    player.close();
+    player.close();
+    assert!(!player.can_auto_open());
+    player.open("replay.mp4".into(), 0.0);
+    player.close();
+    assert!(player.can_auto_open());
+    player.hide();
+    player.reset_hidden();
+    assert!(player.can_auto_open());
 }
 
 #[test]
@@ -142,12 +266,23 @@ fn seek_and_stop_local_video() {
     thread::sleep(Duration::from_millis(100));
     assert_eq!(player.tick(), None);
     assert_eq!(player.position, paused);
+    let paused_pixels = Rc::clone(player.displayed.as_ref().unwrap());
     for frame in 1..=16 {
+        let previous = Rc::clone(player.displayed.as_ref().unwrap());
         player.seek(f64::from(frame));
+        assert!(Rc::ptr_eq(&previous, player.displayed.as_ref().unwrap()));
         assert_eq!(player.tick(), None);
     }
     wait_for(&mut player, |p| !p.loading());
     assert_eq!(player.position, 960);
+    assert!(!Rc::ptr_eq(
+        &paused_pixels,
+        player.displayed.as_ref().unwrap()
+    ));
+    assert_eq!(
+        player.displayed.as_ref().unwrap().as_slice(),
+        player.pixels().unwrap()
+    );
     thread::sleep(Duration::from_millis(100));
     player.close();
     wait_for(&mut player, |p| p.worker.as_ref().unwrap().is_finished());

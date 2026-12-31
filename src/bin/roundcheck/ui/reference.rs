@@ -1,7 +1,7 @@
 use super::*;
 use crate::matching::{self, Usage};
 use crate::moves::{self, Book, Move};
-use roundcheck::CHARACTERS;
+use crate::roster;
 use std::{cell::OnceCell, collections::HashMap};
 
 #[derive(Default)]
@@ -16,6 +16,37 @@ pub(super) struct Reference {
     error: Option<String>,
     first: usize,
     visible: usize,
+    grid: Grid,
+}
+
+#[derive(Default)]
+struct Grid {
+    first: usize,
+    rows: usize,
+    total: usize,
+    hovered: bool,
+}
+
+impl Grid {
+    fn resize(&mut self, height: i32, count: usize) {
+        self.total = count.div_ceil(5);
+        self.rows = self.total.min(((height - 158) / 56).max(1) as usize);
+        self.scroll(0);
+    }
+
+    fn scroll(&mut self, delta: i32) {
+        self.first = self
+            .first
+            .saturating_add_signed(delta as isize)
+            .min(self.total - self.rows);
+    }
+
+    fn reveal(&mut self, id: usize) {
+        let row = id / 5;
+        if row < self.first || row >= self.first + self.rows {
+            self.first = row;
+        }
+    }
 }
 
 impl Reference {
@@ -31,9 +62,7 @@ impl Reference {
 
     fn prime_with(&mut self, chars: &[String; 2], mut cached: impl FnMut(usize) -> Option<Book>) {
         self.reset_motions();
-        self.seats = chars
-            .each_ref()
-            .map(|name| CHARACTERS.iter().position(|&n| n == name));
+        self.seats = chars.each_ref().map(|name| roster::id(name));
         for (seat, id) in self.seats.into_iter().enumerate() {
             let Some(id) = id else { continue };
             if seat == 1 && self.seats[0] == Some(id) {
@@ -116,13 +145,14 @@ impl Reference {
     }
 
     pub fn load(&mut self, hwnd: HWND, id: usize, force: bool) -> Outcome<()> {
-        if self.request.is_some() || id >= CHARACTERS.len() {
+        if self.request.is_some() || id >= roster::all().len() {
             return Ok(());
         }
         let dir = local()?.join("Roundcheck/moves");
         let (tx, rx) = mpsc::channel();
         self.request = Some(rx);
         self.id = Some(id);
+        self.grid.reveal(id);
         self.first = 0;
         self.replace_book(id, None);
         self.error = None;
@@ -162,6 +192,10 @@ impl Reference {
     }
 
     pub fn scroll(&mut self, steps: i32) {
+        if self.grid.hovered && steps != 0 {
+            self.grid.scroll(steps);
+            return;
+        }
         let len = self
             .id
             .and_then(|id| self.books.get(&id))
@@ -176,16 +210,35 @@ impl Reference {
 pub(super) fn paint(app: &mut App, c: &mut Canvas) {
     let state = &mut app.reference;
     c.fill([0, 64, 304, c.h - 100], 0x111822);
-    c.label(20, 80, 252, "CHARACTERS", -13, LIME);
-    let pitch = ((c.h - 158) / 7).min(76);
+    let rows = roster::all();
+    let grid = &mut state.grid;
+    grid.resize(c.h, rows.len());
+    let bounds = [0, 64, 304, c.h - 100];
+    let overflow = grid.total > grid.rows;
+    grid.hovered = overflow && inside(bounds, c.hover);
+    if overflow {
+        c.hits.push((bounds, Action::Scroll(0)));
+        let step = grid.rows as i32;
+        c.button([14, 76, 38, 29], "↑", Action::Scroll(-step), false);
+        c.button([58, 76, 38, 29], "↓", Action::Scroll(step), false);
+    } else {
+        c.label(20, 80, 112, "CHARACTERS", -13, LIME);
+    }
+    let pitch = ((c.h - 158) / grid.rows as i32).min(76);
     let side = (pitch - 6).min(51);
     let mut hover = None;
-    for (i, name) in CHARACTERS.iter().enumerate() {
+    for (i, row) in rows
+        .iter()
+        .enumerate()
+        .skip(grid.first * 5)
+        .take(grid.rows * 5)
+    {
+        let name = row.name.as_str();
         let x = 14 + (i % 5) as i32 * 56;
-        let y = 116 + (i / 5) as i32 * pitch;
+        let y = 116 + (i / 5 - grid.first) as i32 * pitch;
         let b = [x, y, 54, side + 4];
         let edge = if inside(b, c.hover) {
-            hover = Some(*name);
+            hover = Some(name);
             TEXT
         } else if state.id == Some(i) {
             LIME
@@ -197,7 +250,18 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         c.hits.push((b, Action::Moves(i, false)));
     }
     if let Some(name) = hover {
-        c.label(142, 78, 152, name, -15, TEXT);
+        c.label(132, 78, 164, name, -15, TEXT);
+    } else if overflow {
+        let first = grid.first * 5 + 1;
+        let last = ((grid.first + grid.rows) * 5).min(rows.len());
+        c.label(
+            111,
+            78,
+            180,
+            &format!("{first} to {last} of {}", rows.len()),
+            -14,
+            LIME,
+        );
     }
     let x = 327;
     let w = c.w - x - 22;
@@ -205,7 +269,10 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         x,
         84,
         w - 142,
-        state.id.map_or("Move reference", |id| CHARACTERS[id]),
+        state
+            .id
+            .and_then(roster::packed)
+            .unwrap_or("Move reference"),
         -27,
         TEXT,
     );
@@ -236,7 +303,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         );
         if let Some(s) = app.slots.get(app.selected) {
             for (i, name) in s.chars.iter().enumerate() {
-                if let Some(id) = CHARACTERS.iter().position(|&n| n == name) {
+                if let Some(id) = roster::id(name) {
                     c.button(
                         [x + i as i32 * 213, 284, 200, 40],
                         &format!("P{}    {name}", i + 1),
@@ -387,6 +454,23 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roster_scroll_reaches_the_last_partial_row_and_clamps_after_resize() {
+        let mut grid = Grid::default();
+        grid.resize(620, 35);
+        assert_eq!((grid.first, grid.rows), (0, 7));
+        grid.resize(620, 256);
+        grid.scroll(100);
+        assert_eq!((grid.first, grid.rows), (44, 8));
+        grid.reveal(0);
+        assert_eq!(grid.first, 0);
+        grid.reveal(255);
+        grid.resize(620, 256);
+        assert_eq!(grid.first, 44);
+        grid.resize(1080, 41);
+        assert_eq!((grid.first, grid.rows), (0, 9));
+    }
 
     fn book(input: &str) -> Book {
         Book {

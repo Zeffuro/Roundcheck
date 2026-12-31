@@ -36,7 +36,14 @@ pub(super) fn moments(drops: &[log::health::DropEvent]) -> Vec<Moment> {
 }
 
 pub(super) fn ranked(rows: &[crate::matching::UsageRow]) -> Vec<&crate::matching::UsageRow> {
-    let mut ranked = rows.iter().collect::<Vec<_>>();
+    let attack = |command: &str| command.contains(['P', 'K', 'S', 'H', 'D']);
+    let mut ranked = rows
+        .iter()
+        .filter(|row| {
+            row.buttons.as_deref().is_some_and(attack)
+                || row.candidates.iter().any(|c| attack(&c.command))
+        })
+        .collect::<Vec<_>>();
     ranked.sort_by_key(|r| (std::cmp::Reverse(r.count), r.frames.first().copied()));
     ranked
 }
@@ -378,7 +385,7 @@ fn input_only(a: &App, c: &mut Canvas, s: &Slot) {
     c.button(
         [52, 319, 226, 40],
         "Open an existing frame log",
-        Action::Tab(Section::FrameLog),
+        Action::Log,
         false,
     );
 }
@@ -399,7 +406,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     let linked = a.linked_log();
     let lookup = a.reference.lookup_label();
     if let Some(label) = lookup {
-        c.button([c.w - 393, 75, 132, 35], label, Action::LoadMatchup, false);
+        c.button([c.w - 310, 75, 142, 35], label, Action::LoadMatchup, false);
     }
     c.label(
         30,
@@ -409,25 +416,14 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         -26,
         TEXT,
     );
-    c.button(
-        [c.w - 251, 75, 113, 35],
-        "Replays",
-        Action::Tab(Section::Replays),
-        false,
-    );
-    c.button(
-        [c.w - 128, 75, 98, 35],
-        "Usage",
-        if linked.is_some() {
-            Action::Tab(Section::Usage)
-        } else {
-            Action::UsageSource(usage::Source::Replay)
-        },
-        false,
+    c.dropdown(
+        [c.w - 158, 75, 128, 35],
+        "Export & files",
+        Action::Menu(menu::Kind::Files),
     );
     c.label(30, 122, 75, "My side", -16, DIM);
     for (seat, character) in s.chars.iter().enumerate() {
-        c.button(
+        c.segment(
             [109 + seat as i32 * 167, 118, 158, 33],
             &format!("P{}    {character}", seat + 1),
             Action::Side(seat),
@@ -470,24 +466,12 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     c.label(30, 548, w - 605, "profiles and notes. No upload.", 14, DIM);
     if !s.review.notes.is_empty() {
         c.button(
-            [c.w - 622, 531, 140, 38],
+            [c.w - 326, 531, 140, 38],
             "Copy with notes",
             Action::CopyFeedback(true),
             false,
         );
     }
-    c.button(
-        [c.w - 472, 531, 138, 38],
-        "Export slices",
-        Action::Slices,
-        false,
-    );
-    c.button(
-        [c.w - 324, 531, 138, 38],
-        "Export full data",
-        Action::FullData,
-        false,
-    );
     c.button(
         [c.w - 176, 531, 146, 38],
         "Copy for coach",
@@ -522,6 +506,27 @@ mod tests {
         log.samples[0].frame = 11;
         assert_eq!(lead_in(&log, m), None);
         assert_eq!(nearby(&log, moves, m), None);
+    }
+    #[test]
+    fn feedback_excludes_directions_and_neutral() {
+        let usage = crate::matching::usage(
+            &vec![(0, 100, 5), (100, 103, 6), (103, 105, 0x25), (105, 108, 5)],
+            None,
+            |_| None,
+        );
+        let mut rows = usage.rows;
+        for key in ["5", "6", "236"] {
+            rows.push(crate::matching::UsageRow {
+                buttons: Some(key.into()),
+                candidates: vec![],
+                count: 50,
+                percent: 0.,
+                frames: vec![0],
+            });
+        }
+        let ranked = ranked(&rows);
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(top_attempt(ranked[0]), "K");
     }
     #[test]
     fn prompt_orders_by_frequency_and_preserves_alternatives() {

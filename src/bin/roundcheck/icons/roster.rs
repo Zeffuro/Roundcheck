@@ -1,11 +1,5 @@
-pub(super) const SLUGS: [&str; roundcheck::CHARACTERS.len()] = [
-    "sol", "kyk", "may", "axl", "chp", "pot", "fau", "mll", "zat", "ram", "leo", "nag", "gio",
-    "anji", "ino", "gld", "jko", "cos", "bkn", "tst", "bgt", "sin", "bed", "ask", "jhn", "elp",
-    "aba", "sly", "dzy", "ven", "uni", "luc", "jam", "rbk", "ragna",
-];
-
 pub(super) fn url(html: &str, id: usize) -> Option<&str> {
-    let slug = SLUGS.get(id)?;
+    let slug = &crate::roster::all().get(id)?.slug;
     let key = format!("/ggst/en/character/{slug}/");
     for link in html.split("<a").skip(1) {
         let Some((tag, body)) = link.split_once('>') else {

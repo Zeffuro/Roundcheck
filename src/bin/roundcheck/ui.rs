@@ -9,6 +9,8 @@ mod feedback;
 mod files;
 mod filters;
 mod inspector;
+mod landmarks;
+mod menu;
 mod observations;
 mod playback;
 mod player;
@@ -20,6 +22,7 @@ mod storage;
 mod sync;
 mod timeline;
 mod units;
+mod watch;
 use timeline::Preferences;
 mod usage;
 mod view;
@@ -44,6 +47,12 @@ use windows_sys::{
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
+    Menu(menu::Kind),
+    Speed,
+    ClearChecks,
+    Range(usize),
+    SetNotation(timeline::Notation),
+    SetResult(usize),
     FullData,
     Slices,
     Filter(filters::Key),
@@ -62,7 +71,7 @@ enum Action {
     Quality(settings::Quality),
     Fps(settings::Fps),
     ToggleAudio,
-    CycleOverlay,
+    Overlay(settings::Overlay),
     RecordingFolder,
     Profile(settings::ProfileAction, usize),
     CopyFeedback(bool),
@@ -75,7 +84,6 @@ enum Action {
     LogJump(u32),
     Select(usize),
     Side(usize),
-    Result,
     Open,
     Folder,
     Refresh,
@@ -84,7 +92,7 @@ enum Action {
     Seek,
     Jump(u32),
     Icons,
-    CycleNotation,
+    NotationMenu,
     Moves(usize, bool),
     Step(i32),
     Add,
@@ -99,6 +107,8 @@ enum Action {
 }
 type Scan = Receiver<Outcome<(Vec<Slot>, usize, (observations::Index, filters::Facts))>>;
 struct App {
+    landmarks: landmarks::Cache,
+    watcher: watch::Watcher,
     player: player::Player,
     video_times: Vec<f64>,
     storage: storage::Storage,
@@ -116,6 +126,7 @@ struct App {
     visible: usize,
     tab: Section,
     frame: u32,
+    positioned: bool,
     runs: [Runs; 2],
     input_error: Option<String>,
     notes_at: usize,
@@ -130,6 +141,7 @@ struct App {
     status: String,
     hits: Vec<(Box2, Action)>,
     hover: (i32, i32),
+    show_tip: bool,
     drag: Option<Box2>,
     pressed: Option<Action>,
     notation: timeline::Notation,
@@ -183,6 +195,8 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         (edit, font, CreateSolidBrush(color(BG)))
     };
     let mut a = App {
+        landmarks: Default::default(),
+        watcher: Default::default(),
         player: Default::default(),
         video_times: Vec::new(),
         storage: storage::Storage::load(),
@@ -203,6 +217,7 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         visible: 1,
         tab: Section::Replays,
         frame: 0,
+        positioned: false,
         runs: Default::default(),
         input_error: None,
         notes_at: 0,
@@ -214,6 +229,7 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         status: String::new(),
         hits: vec![],
         hover: (-1, -1),
+        show_tip: false,
         drag: None,
         pressed: None,
         notation: timeline::Notation::load(),
@@ -248,67 +264,6 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
 }
 
 impl App {
-    fn refresh(&mut self, hwnd: HWND) {
-        if self.scan.is_some() || self.preview {
-            return;
-        }
-        let Some(root) = self.root.clone() else {
-            return;
-        };
-        let (tx, rx) = mpsc::channel();
-        self.scan = Some(rx);
-        self.status = "Reading replay library…".into();
-        let roots = self.storage.roots();
-        std::thread::spawn(move || {
-            let _ = tx.send(
-                files::folder(&root).map(|(slots, n)| (slots, n, observations::index(roots))),
-            );
-        });
-        unsafe {
-            SetTimer(hwnd, 1, 80, None);
-        }
-    }
-
-    fn poll(&mut self, hwnd: HWND) {
-        let Some(rx) = &self.scan else { return };
-        let result = match rx.try_recv() {
-            Ok(v) => v,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err("Library scan stopped.".into()),
-        };
-        unsafe {
-            KillTimer(hwnd, 1);
-        }
-        self.scan = None;
-        match result {
-            Ok((slots, n, (index, facts))) => {
-                self.facts = facts;
-                self.observations = index;
-                self.keep_draft();
-                let old = self.slots.get(self.selected);
-                let idx = slots
-                    .iter()
-                    .position(|s| old.is_some_and(|o| o.id == s.id))
-                    .or_else(|| {
-                        slots.iter().position(|s| {
-                            self.log.as_ref().and_then(|l| l.replay_id.as_ref()) == Some(&s.id)
-                        })
-                    })
-                    .unwrap_or_default();
-                self.slots = slots;
-                self.batch.retain(&self.slots);
-                let count = self.slots.len();
-                let noun = if count == 1 { "replay" } else { "replays" };
-                self.status = format!(
-                    "{count} {noun}    {n} skipped    Use ↑ and ↓ to select. Space checks a replay."
-                );
-                self.select(idx);
-                self.refilter();
-            }
-            Err(e) => self.status = e,
-        }
-    }
-
     fn keep_draft(&mut self) {
         if let Some(slot) = self.slots.get(self.selected) {
             let mut buf = vec![0; 601];
@@ -328,6 +283,7 @@ impl App {
         };
         self.selected = i;
         self.frame = 0;
+        self.positioned = false;
         self.notes_at = 0;
 
         self.reference.prime(&slot.chars);
@@ -353,12 +309,27 @@ impl App {
         if self.playback.running()
             && matches!(
                 action,
-                Check(_) | CheckAll | CheckVersion | Open | Folder | Refresh
+                Check(_)
+                    | Range(_)
+                    | ClearChecks
+                    | CheckAll
+                    | CheckVersion
+                    | Open
+                    | Folder
+                    | Refresh
             )
         {
             return Err("Stop playback before changing the queue or library.".into());
         }
+        if action == Add && self.tab == Section::FrameLog {
+            self.frame = self
+                .cursor_frame()
+                .ok_or("No matching replay frame for a note.")?;
+        }
         match action {
+            Menu(_) | NotationMenu => unreachable!(),
+            Speed => self.player.toggle_speed(),
+            SetNotation(n) => self.notation.set(n, self.preview)?,
             FullData => self.export_coach()?,
             Slices => self.export_slices()?,
             Filter(key) => self.change_filter(key),
@@ -366,9 +337,11 @@ impl App {
             Storage(reset) => self.choose_storage(hwnd, reset)?,
             Video => self.video(hwnd)?,
             TogglePlay => self.player.toggle(),
-            Check(_) | CheckAll | CheckVersion => self.mark_matches(action),
+            Check(_) | Range(_) | ClearChecks | CheckAll | CheckVersion => {
+                self.mark_matches(action)
+            }
             Mode(_) | ToggleDirect | Encoder(_) | Height(_) | Fps(_) | ToggleAudio | ToggleMask
-            | Quality(_) | CycleOverlay => self.configure(action)?,
+            | Quality(_) | Overlay(_) => self.configure(action)?,
             RecordingFolder => self.open_recording_folder(hwnd)?,
             Profile(action, seat) => self.profile(hwnd, action, seat)?,
             CopyFeedback(notes) => self.copy_feedback(hwnd, notes)?,
@@ -379,7 +352,22 @@ impl App {
             }
             Link(site) => site.open(hwnd)?,
             RefreshIcons => self.portraits.refresh(hwnd, true, true),
-            Tab(i) => self.tab = i,
+            Tab(i) => {
+                if i == Section::FrameLog
+                    && self.tab != i
+                    && let Some(log) = self.linked_log()
+                {
+                    let id = &self.slots[self.selected].id;
+                    if let Some(idx) = log.clock_sample(id, self.frame, self.sample) {
+                        self.sample = idx;
+                    } else if self.frame != 0 {
+                        return Err(
+                            "No logged sample at this input frame. Choose a nearby frame.".into(),
+                        );
+                    }
+                }
+                self.tab = i;
+            }
             UsageSource(source) => self.choose_usage(source),
             LogJump(index) => self.jump_log(index)?,
             PageUsage(seat, delta) => self.reference.pages[seat].scroll(delta),
@@ -411,6 +399,7 @@ impl App {
                         let slot = Slot::from_entry(&library::single(&path)?, Some(path))?;
                         self.keep_draft();
                         self.slots.retain(|s| s.id != slot.id);
+                        self.watcher.external = Some(slot.id.clone());
                         self.slots.insert(0, slot);
                         self.filters = Default::default();
                         self.status = "Replay opened. Refresh reloads the linked folder.".into();
@@ -464,9 +453,13 @@ impl App {
             Log => {
                 if let Some(path) = files::choose(hwnd, files::Kind::Log) {
                     self.open_log(path)?;
+                    self.tab = Section::FrameLog;
                 }
             }
-            Latest => self.open_log(self.playback.latest.clone().ok_or("No check available.")?)?,
+            Latest => {
+                self.open_log(self.playback.latest.clone().ok_or("No check available.")?)?;
+                self.tab = Section::FrameLog;
+            }
             CloseLog => {
                 self.close_player();
                 self.log_path = None;
@@ -498,7 +491,7 @@ impl App {
                 };
             }
             Icons => self.portraits.refresh(hwnd, true, false),
-            CycleNotation => self.notation.cycle(self.preview)?,
+
             _ => {
                 let max = self.last_frame();
                 let Some(slot) = self.slots.get_mut(self.selected) else {
@@ -511,14 +504,12 @@ impl App {
                         }
                         r.side = seat;
                     })?,
-                    Result => {
-                        slot.update(|r| r.result = (r.result + 1) % RESULTS.len())?;
-                        self.status = if slot.review.result == 0 {
-                            "Manual result cleared. A verified score will be shown when available."
-                                .into()
-                        } else {
-                            "Manual result saved for your side. Click again to cycle through results.".into()
-                        };
+                    SetResult(value) => {
+                        slot.update(|r| {
+                            r.hide_result = value == 4;
+                            r.result = if r.hide_result { 0 } else { value };
+                        })?;
+                        self.status = "Result updated for your side.".into();
                     }
                     Jump(frame) => {
                         self.tab = Section::Replays;
@@ -558,13 +549,30 @@ impl App {
                 }
             }
         }
-        if matches!(action, Result | Side(_)) && self.tab == Section::Replays {
+        if matches!(action, Jump(_) | LogJump(_) | Note(_) | Step(_))
+            || self.tab == Section::FrameLog && matches!(action, Scroll(_))
+        {
+            self.positioned = true;
+        }
+        if matches!(action, SetResult(_) | Side(_)) && self.tab == Section::Replays {
             self.refilter();
         }
         if self.tab != Section::FrameLog {
             self.close_player();
-        } else if matches!(action, LogJump(_) | Scroll(_)) {
-            self.seek_player();
+        } else {
+            if matches!(action, LogJump(_) | Scroll(_) | Tab(Section::FrameLog))
+                && self.player.visible()
+            {
+                self.seek_player();
+            }
+            if matches!(action, Tab(_) | LogJump(_) | Log | Latest)
+                && !self.player.visible()
+                && self.recording_csv.is_some()
+            {
+                self.auto_video(hwnd);
+            }
+            self.positioned = true;
+            self.sync_cursor();
         }
         Ok(())
     }

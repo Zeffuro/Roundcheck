@@ -89,7 +89,7 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         c.label(c.w - 165, 18, 150, "●   PREVIEW", -14, LIME);
     } else if a.playback.stopping() {
         c.center([c.w - 170, 13, 146, 38], "Stopping…", -14, DIM);
-    } else {
+    } else if a.tab == Section::Replays || a.playback.running() {
         let batch_title;
         let title = if a.playback.running() {
             "Stop player"
@@ -120,7 +120,7 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
             [c.w - 170, 13, 146, 38],
             title,
             if a.playback.running() { Stop } else { Launch },
-            true,
+            false,
         )
     }
     match a.tab {
@@ -131,6 +131,9 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         Section::FrameLog => inspector::paint(a, c),
         Section::Moves => reference::paint(a, c),
         Section::History => history(a, c),
+    }
+    if a.show_tip {
+        menu::tip(c);
     }
     let y = c.h - 36;
     c.fill([0, y, c.w, 1], LINE);
@@ -160,7 +163,8 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
 
 pub fn editor(a: &App, hwnd: HWND) {
     unsafe {
-        if a.tab != Section::Replays || a.slots.is_empty() {
+        let docked = a.tab == Section::FrameLog && a.cursor_frame().is_some();
+        if (!docked && a.tab != Section::Replays) || a.slots.is_empty() {
             ShowWindow(a.editor, SW_HIDE);
             return;
         }
@@ -170,9 +174,21 @@ pub fn editor(a: &App, hwnd: HWND) {
         SetWindowPos(
             a.editor,
             null_mut(),
-            px(356, d),
-            px(507, d),
-            (r.right - px(518, d)).max(1),
+            if docked {
+                r.right - px(327, d)
+            } else {
+                px(356, d)
+            },
+            if docked {
+                r.bottom - px(78, d)
+            } else {
+                px(507, d)
+            },
+            if docked {
+                px(186, d)
+            } else {
+                (r.right - px(518, d)).max(1)
+            },
             px(24, d),
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
@@ -183,44 +199,10 @@ fn replays(a: &mut App, c: &mut Canvas) {
     let rows = a.filtered();
     let n = rows.len();
     c.fill([0, 64, 304, c.h - 100], 0x111822);
-    c.label(16, 77, 80, &format!("{n} of {}", a.slots.len()), -14, LIME);
-    if !a.preview {
-        if !a.playback.running() && (n > 0 || a.batch.count() > 0) {
-            c.button(
-                [92, 72, 113, 32],
-                if a.batch.count() > 0 {
-                    "Clear checks"
-                } else {
-                    "Check shown"
-                },
-                CheckAll,
-                false,
-            );
-        }
-        c.button([211, 72, 78, 32], "Refresh", Refresh, false);
-        c.button([14, c.h - 86, 102, 36], "Open", Open, false);
-        c.button(
-            [124, c.h - 86, 165, 36],
-            "Link replay folder",
-            Folder,
-            false,
-        );
-    }
-    filters::bar(a, c);
-    let pitch = 74;
-    let top = 185;
-    let version = a
-        .slots
-        .get(a.selected)
-        .filter(|s| rows.iter().any(|&i| a.slots[i].version != s.version))
-        .map(|s| s.version);
-    let footer = if a.preview {
-        40
-    } else if version.is_some() {
-        126
-    } else {
-        90
-    };
+    filters::bar(a, c, n);
+    let pitch = 58;
+    let top = 146;
+    let footer = 38;
     a.visible = ((c.h - top - footer) / pitch).max(1) as usize;
     a.first = a.first.min(n.saturating_sub(a.visible));
     for (row, &j) in rows.iter().skip(a.first).take(a.visible).enumerate() {
@@ -239,48 +221,58 @@ fn replays(a: &mut App, c: &mut Canvas) {
                 LINE
             },
         );
-        for (seat, edge) in [LIME, LILAC].into_iter().enumerate() {
-            a.portraits
-                .draw(c, &s.chars[seat], 22 + seat as i32 * 36, y + 17, 34, edge);
-        }
+        let opponent = 1 - s.review.side;
+        a.portraits.draw(
+            c,
+            &s.chars[opponent],
+            21,
+            y + 7,
+            39,
+            if opponent == 1 { LILAC } else { LIME },
+        );
         let fact = a.facts.get(&s.id);
         let badge = filters::badge(s, fact, false);
+        let checks = !a.preview && s.path.is_some() && (inside(b, c.hover) || a.batch.count() > 0);
+        let right = if checks { 254 } else { 282 };
         c.label(
-            101,
+            69,
             y + 3,
-            151,
-            &s.chars.join(" vs "),
+            right - 69 - if badge.is_empty() { 0 } else { 48 },
+            &format!("vs {}", s.chars[opponent]),
             -15,
             if active { LIME } else { TEXT },
         );
-        c.label(101, y + 24, 177, &files::date(s.date), 13, DIM);
-        c.label(101, y + 44, 65, s.name.trim_end_matches(".sav"), -12, DIM);
-        let source = match fact {
-            Some(f) if f.video => "Video",
-            Some(_) => "Log",
-            _ => "Inputs",
-        };
+        if !badge.is_empty() {
+            c.center(
+                [right - 48, y + 4, 48, 21],
+                &badge,
+                -13,
+                if badge.starts_with('W') { LIME } else { LILAC },
+            );
+        }
+        let date = files::short_date(s.date);
+        let name = s.name.trim_end_matches(".sav");
         c.label(
-            167,
-            y + 44,
-            55,
-            source,
-            -12,
-            if fact.is_some() { LILAC } else { DIM },
+            69,
+            y + 25,
+            right - 69 - if fact.is_some() { 36 } else { 0 },
+            &format!("{name}    {date}"),
+            13,
+            DIM,
         );
-        c.label(
-            224,
-            y + 44,
-            61,
-            &badge,
-            -12,
-            if badge.starts_with('W') { LIME } else { TEXT },
-        );
+        if let Some(fact) = fact {
+            c.center(
+                [right - 35, y + 26, 35, 20],
+                if fact.video { "Vid" } else { "Log" },
+                -12,
+                LILAC,
+            );
+        }
         c.hits.push((b, Select(j)));
-        if !a.preview && s.path.is_some() {
+        if checks {
             let checked = a.batch.checked(s);
-            let area = [254, y + 5, 31, 32];
-            let rect = [259, y + 10, 21, 21];
+            let area = [254, y + 5, 33, 42];
+            let rect = [260, y + 16, 20, 20];
             c.panel(
                 rect,
                 if checked { LIME } else { BG },
@@ -320,17 +312,6 @@ fn replays(a: &mut App, c: &mut Canvas) {
             DIM,
         )
     }
-    if !a.preview
-        && !a.playback.running()
-        && let Some(version) = version
-    {
-        c.button(
-            [14, c.h - 123, 275, 29],
-            &format!("Check only v{version} in this list"),
-            CheckVersion,
-            false,
-        );
-    }
     let x = 330;
     let w = c.w - x - 26;
     let Some(s) = a.slots.get(a.selected) else {
@@ -369,13 +350,16 @@ fn replays(a: &mut App, c: &mut Canvas) {
         Tab(Section::Feedback),
         true,
     );
-    c.button(
-        [c.w - 279, 75, 124, 34],
+    c.dropdown(
+        [c.w - 279, 75, 116, 34],
         &filters::badge(s, a.facts.get(&s.id), true),
-        Result,
-        false,
+        Menu(menu::Kind::Score),
     );
-    c.button([c.w - 145, 75, 119, 34], "Export JSON", Export, false);
+    c.dropdown(
+        [c.w - 155, 75, 129, 34],
+        "Export & files",
+        Menu(menu::Kind::Files),
+    );
     let half = (w - 14) / 2;
     for (i, color) in [LIME, LILAC].into_iter().enumerate() {
         let left = x + i as i32 * (half + 14);
@@ -421,14 +405,14 @@ fn replays(a: &mut App, c: &mut Canvas) {
     );
     c.panel([x, 483, w, (c.h - 532).max(88)], PANEL, LINE);
     c.panel([x + 13, 497, w - 148, 42], BG, LINE);
-    c.button([x + w - 124, 497, 110, 42], "Add note", Add, true);
+    c.button([x + w - 124, 497, 110, 42], "Add note", Add, false);
     if s.review.notes.is_empty() {
         c.label(
             x + 19,
             544,
             w - 38,
             if a.linked_log().is_some() {
-                "Orange ticks mark HP drops. Drag to a frame to add a note."
+                "Drag to inspect inputs. Select a marker to review an exchange."
             } else {
                 "Drag to a frame to add a note. Choose Get feedback for a review."
             },
@@ -453,6 +437,72 @@ fn replays(a: &mut App, c: &mut Canvas) {
         c.label(x + 120, y, w - 144, note, 15, TEXT);
         c.hits.push(([x + 12, y, w - 24, 31], Note(i)))
     }
+}
+
+pub(super) fn dock(a: &App, c: &mut Canvas) {
+    let Some(frame) = a.cursor_frame() else {
+        return;
+    };
+    let slot = &a.slots[a.selected];
+    let top = c.h - 118;
+    let width = c.w - 386;
+    let start = frame
+        .saturating_sub(2)
+        .min(a.last_frame().saturating_sub(4));
+    let step = width / 5;
+    for i in 0..5 {
+        let f = start + i;
+        if f > a.last_frame() {
+            break;
+        }
+        let x = 30 + i as i32 * step;
+        let b = [x, top, step - 5, 72];
+        let active = f == frame;
+        c.panel(
+            b,
+            if active || inside(b, c.hover) {
+                0x243446
+            } else {
+                PANEL
+            },
+            if active { LIME } else { LINE },
+        );
+        c.center(
+            [x, top + 2, b[2], 21],
+            &format!("f {f}"),
+            -13,
+            if active { TEXT } else { DIM },
+        );
+        for (seat, color) in [LIME, LILAC].into_iter().enumerate() {
+            let runs = &a.runs[seat];
+            if let Some(run) = runs
+                .get(runs.partition_point(|r| r.1 <= f))
+                .filter(|r| r.0 <= f)
+            {
+                c.center(
+                    [x + 3, top + 23 + seat as i32 * 21, b[2] - 6, 22],
+                    &a.notation.describe(run.2),
+                    -14,
+                    color,
+                );
+            }
+        }
+        if let Some(j) = a
+            .linked_log()
+            .and_then(|l| l.clock_sample(&slot.id, f, a.sample))
+        {
+            c.hits.push((b, LogJump(j as u32)));
+        }
+    }
+    let left = c.w - 337;
+    let notes = &slot.review.notes;
+    let title = notes.iter().rev().find(|r| r.0 == frame).map_or_else(
+        || format!("Match notes   {}", notes.len()),
+        |r| format!("Note   {}", r.1),
+    );
+    c.label(left, top, 307, &title, -15, TEXT);
+    c.panel([left, top + 32, 205, 40], BG, LINE);
+    c.button([left + 213, top + 32, 94, 40], "Add note", Add, false);
 }
 
 fn history(a: &App, c: &mut Canvas) {

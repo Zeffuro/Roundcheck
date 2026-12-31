@@ -6,10 +6,10 @@ A lightweight replay manager for Guilty Gear Strive on Windows.
 
 ![Ky vs Bridget at frame 3990 with the replay video, health graph, inputs and spacing](.github/screenshots/frame-log.png)
 
-- **Replays** finds your local saves. Use ↑ and ↓ to select a match, Space to check it, and ← and → to step through both input tracks.
+- **Replays** picks up new saves while you play. Use ↑ and ↓ to select a match, Space to check it, or Shift-click to check a range.
 - **Feedback** shows round results, unused meter and your biggest HP losses. Click an exchange to see what happened just before it.
 - **Usage** counts moves and button presses. Click a move to jump between uses.
-- **Frame log** lets you scrub the recording alongside health, inputs and spacing.
+- **Frame log** opens paired video automatically. Scrub the health graph, jump to an event or add a note at the selected frame.
 
 <details>
 <summary>More screenshots</summary>
@@ -28,9 +28,9 @@ Pick a replay and click your character. You can already review inputs and add no
 
 Direct playback loads a DLL into a separate offline Strive session. It requires the [supported Steam build](src/strive.rs) and leaves the game folder alone. Keep it off for the regular replay menus.
 
-To record, put a recent [FFmpeg](https://ffmpeg.org/download.html) build with `gfxcapture` beside the app. In **Settings → Recording**, choose **Record video**. Try **1080p, 60 fps, High**. Game audio is optional.
+For recording and video preview, run `Install FFmpeg.cmd` once or use your own [FFmpeg](https://ffmpeg.org/download.html) build. In **Settings → Recording**, choose **Record video**. Try **1080p, 60 fps, High**. Game audio is optional.
 
-[Recording and troubleshooting](COMPANION.md) | [Build and update](DEVELOPMENT.md)
+[Recording and troubleshooting](COMPANION.md) | [Build and update](DEVELOPMENT.md) | [MIT license](LICENSE)
 
 ## Credits
 

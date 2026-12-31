@@ -86,6 +86,23 @@ pub fn date(ms: u64) -> String {
     )
 }
 
+pub fn short_date(ms: u64) -> String {
+    let stamp = date(ms);
+    let Some((ymd, time)) = stamp.split_once("   ") else {
+        return stamp;
+    };
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = ymd.rsplit('-');
+    let day = parts.next().unwrap_or_default();
+    let month = parts
+        .next()
+        .and_then(|s| s.parse::<usize>().ok())
+        .and_then(|m| months.get(m.saturating_sub(1)))
+        .unwrap_or(&"");
+    format!("{month} {day}  {time}")
+}
 pub fn folder(root: &Path) -> Outcome<(Vec<Slot>, usize)> {
     let (dir, report) = library::scan(root)?;
     let mut skipped = report["skipped"].as_u64().unwrap_or_default() as usize;
@@ -97,7 +114,7 @@ pub fn folder(root: &Path) -> Outcome<(Vec<Slot>, usize)> {
             Err(_) => skipped += 1,
         }
     }
-    if slots.is_empty() {
+    if slots.is_empty() && skipped > 0 {
         return Err(format!(
             "No readable replays ({skipped} skipped). Choose a numbered save with Open."
         ));
@@ -121,6 +138,12 @@ pub fn export(data: &impl serde::Serialize, kind: &str) -> Outcome<String> {
 }
 
 pub fn history(path: &Path) -> Outcome<Vec<[String; 4]>> {
+    fn label(name: &str) -> &str {
+        name.strip_prefix("Character #")
+            .and_then(|s| s.parse().ok())
+            .and_then(crate::roster::packed)
+            .unwrap_or(name)
+    }
     let json = path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("json"));
@@ -135,12 +158,12 @@ pub fn history(path: &Path) -> Outcome<Vec<[String; 4]>> {
         .iter()
         .map(|r| {
             let matchup = if let Some(opponent) = r["opponent"].as_str() {
-                format!("vs {opponent}")
+                format!("vs {}", label(opponent))
             } else {
                 format!(
                     "{}    vs    {}",
-                    r["chars"][0].as_str().unwrap_or("?"),
-                    r["chars"][1].as_str().unwrap_or("?")
+                    label(r["chars"][0].as_str().unwrap_or("?")),
+                    label(r["chars"][1].as_str().unwrap_or("?"))
                 )
             };
             let result = if let Some(won) = r["won"].as_bool() {

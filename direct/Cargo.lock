@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "roundcheck"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "miniz_oxide",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "roundcheck-direct"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "roundcheck",
  "serde",

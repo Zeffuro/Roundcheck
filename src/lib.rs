@@ -1,5 +1,7 @@
 mod bridge;
 mod catalog;
+#[cfg(windows)]
+pub mod ffmpeg;
 mod inputs;
 #[cfg(test)]
 mod meter;

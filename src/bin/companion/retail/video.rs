@@ -8,11 +8,10 @@ use super::{Game, Result, pad, progress, target::Window};
 use crate::quality::{Quality, Rates};
 use process::Session;
 use std::{
-    env,
     fs::File,
     io::Read,
     os::windows::process::CommandExt,
-    path::{Component, Path, PathBuf, Prefix},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Instant,
 };
@@ -88,43 +87,8 @@ pub(super) struct Recorder {
     exe: PathBuf,
 }
 
-fn local(path: &Path) -> bool {
-    path.is_absolute()
-        && matches!(path.components().next(), Some(Component::Prefix(p))
-            if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-}
-
-fn executable(dir: &Path, excluded: Option<&Path>) -> Option<PathBuf> {
-    if !local(dir) {
-        return None;
-    }
-    let exe = dir.join("ffmpeg.exe").canonicalize().ok()?;
-    if !local(&exe) || !exe.is_file() || !exe.extension()?.eq_ignore_ascii_case("exe") {
-        return None;
-    }
-    if let Some(cwd) = excluded
-        && exe
-            .parent()?
-            .as_os_str()
-            .eq_ignore_ascii_case(cwd.as_os_str())
-    {
-        return None;
-    }
-    Some(exe)
-}
-
-fn find() -> Result<PathBuf> {
-    if let Some(exe) = env::current_exe()?
-        .parent()
-        .and_then(|p| executable(p, None))
-    {
-        return Ok(exe);
-    }
-    let cwd = env::current_dir()?.canonicalize()?;
-    env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .find_map(|dir| executable(&dir, Some(&cwd)))
-        .ok_or_else(|| "Install FFmpeg with gfxcapture beside companion.exe or on an absolute local PATH entry.".into())
-}
+#[cfg(test)]
+use roundcheck::ffmpeg::local;
 
 fn command(exe: &Path) -> Command {
     let mut cmd = Command::new(exe);
@@ -140,7 +104,8 @@ fn command(exe: &Path) -> Command {
 
 fn checked_exe() -> Result<PathBuf> {
     pad::check()?;
-    let exe = find()?;
+    let exe = roundcheck::ffmpeg::find()
+        .ok_or("Run Install FFmpeg.cmd or place ffmpeg.exe beside Roundcheck.")?;
     progress::stage("Checking FFmpeg window capture and video encoders.");
     let help = |topic: &str| {
         let mut cmd = command(&exe);

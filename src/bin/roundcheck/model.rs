@@ -13,6 +13,8 @@ pub struct Review {
     pub profiles: [Option<String>; 2],
     pub side: usize,
     pub result: usize,
+    #[serde(default)]
+    pub hide_result: bool,
     pub notes: Vec<(u32, String)>,
 }
 
@@ -90,11 +92,11 @@ impl Slot {
             None
         };
         let chars = ["p1Character", "p2Character"].map(|k| {
-            let n = r[k].as_u64().unwrap_or(255) as usize;
-            roundcheck::CHARACTERS
-                .get(n)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("Character {n}"))
+            let n = r[k].as_u64();
+            n.and_then(|id| usize::try_from(id).ok())
+                .and_then(crate::roster::packed)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("Character {}", n.unwrap_or(255)))
         });
         Ok(Self {
             id,

@@ -182,7 +182,7 @@ fn sources(app: &App, c: &mut Canvas) {
         .into_iter()
         .enumerate()
         {
-            c.button(
+            c.segment(
                 [c.w - 626 + i as i32 * 94, 82, 86, 36],
                 label,
                 Action::UsageSource(source),
@@ -346,7 +346,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         if let Some(log) = log {
             let title = log
                 .characters
-                .and_then(|pair| roundcheck::CHARACTERS.get(usize::from(pair[seat])))
+                .and_then(|pair| crate::roster::packed(usize::from(pair[seat])))
                 .map_or_else(
                     || format!("Player {}", seat + 1),
                     |name| format!("P{}    {name}", seat + 1),
@@ -428,8 +428,18 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
                     data.unmatched,
                     data.known_facing
                 )
-            } else if roundcheck::CHARACTERS.contains(&name.as_str()) {
-                "Buttons only    Select this character in Dustloop for names.".into()
+            } else if let Some(id) = crate::roster::id(name) {
+                if app.reference.lookup_label() == Some("Loading…") {
+                    "Loading Dustloop moves…".into()
+                } else {
+                    c.button(
+                        [x + w - 222, 193, 206, 27],
+                        &format!("Load {name} moves"),
+                        Action::Moves(id, false),
+                        false,
+                    );
+                    "Buttons only".into()
+                }
             } else {
                 "Buttons only    No move list for this character.".into()
             };

@@ -66,6 +66,7 @@ def main():
     version = versions.pop()
     files = [TARGET / "roundcheck-desktop.exe", TARGET / "companion.exe",
              DIRECT / "roundcheck-launcher.exe", DIRECT / "roundcheck_direct.dll",
+             ROOT / "LICENSE", ROOT / "scripts/Install FFmpeg.cmd",
              ROOT / "README.md", ROOT / "COMPANION.md", ROOT / "DEVELOPMENT.md"]
     texts = notices(packages.values())
     OUTPUT.mkdir(exist_ok=True)
@@ -77,6 +78,14 @@ def main():
                 for encoding in ("utf-8", "utf-16le"):
                     if str(local).encode(encoding).lower() in data.lower():
                         raise ValueError(f"Local build path in {path.name}")
+            if path.suffix == ".cmd":
+                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            if path.suffix == ".md":
+                repo = f"https://github.com/Zeffuro/Roundcheck/blob/v{version}/".encode()
+                images = f"https://raw.githubusercontent.com/Zeffuro/Roundcheck/v{version}/".encode()
+                data = data.replace(b"](.github/", b"](" + images + b".github/")
+                for folder in (b"src/", b"data/", b"scripts/", b"native/"):
+                    data = data.replace(b"](" + folder, b"](" + repo + folder)
             z.writestr(path.name, data)
         z.writestr("NOTICES.txt", texts)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()

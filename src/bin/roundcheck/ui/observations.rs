@@ -191,6 +191,8 @@ impl App {
         self.close_player();
         self.reference.reset_motions();
         self.meter = usage::Meter::new(&log);
+        self.landmarks = landmarks::Cache::new(&log);
+        self.player.reset_hidden();
         self.log_path = Some(path);
         self.log = Some(log);
         self.refresh_recording();
@@ -211,19 +213,6 @@ impl App {
             let paths = self.observations.get(id).map_or(&[][..], Vec::as_slice);
             find_recording(id, self.log_path.as_deref()?, paths)
         });
-    }
-
-    pub(super) fn recording_link(&self, c: &mut Canvas, y: i32) -> i32 {
-        if self.recording_csv.is_none() || self.linked_log().is_none() {
-            return 0;
-        }
-        c.button(
-            [c.w - 226, y, 196, 34],
-            "Open recording folder",
-            Action::RecordingFolder,
-            false,
-        );
-        210
     }
 
     pub(super) fn open_recording_folder(&self, hwnd: HWND) -> Outcome<()> {

@@ -15,6 +15,8 @@ mod model;
 #[cfg(windows)]
 mod moves;
 #[cfg(windows)]
+mod roster;
+#[cfg(windows)]
 mod ui;
 #[cfg(windows)]
 mod window;
@@ -29,7 +31,9 @@ fn main() {
 fn main() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
     let has = |flag: &str| std::env::args_os().skip(1).any(|s| s == flag);
-    if let Err(err) = window::run(has("--preview"), has("--tray")) {
+    let preview = has("--preview");
+    roster::init(preview);
+    if let Err(err) = window::run(preview, has("--tray")) {
         let text: Vec<_> = err.to_string().encode_utf16().chain([0]).collect();
         unsafe {
             MessageBoxW(

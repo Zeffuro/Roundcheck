@@ -1,12 +1,12 @@
-use crate::replay::REPLAY_SIZE;
+pub use crate::strive::replay::{LOAD_SIZE, REPLAY_OFFSET};
+use crate::strive::{
+    replay::{
+        INFO_OFFSET, INFO_SIZE, MAX_RUNS, MEMBERS, REPLAY_SIZE, RUN_OFFSET, SLOT_SIZE, TEAM_SIZE,
+        TEAMS, request, saved,
+    },
+    scene,
+};
 use std::fmt;
-
-const INFO_OFFSET: usize = 0x8;
-pub const REPLAY_OFFSET: usize = 0x2C0;
-pub const LOAD_SIZE: usize = REPLAY_OFFSET + REPLAY_SIZE;
-const INFO_SIZE: usize = REPLAY_OFFSET - INFO_OFFSET;
-const RUN_OFFSET: usize = 0x252C;
-const MAX_RUNS: usize = 36_000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PrepareError {
@@ -30,7 +30,7 @@ impl std::error::Error for PrepareError {}
 #[derive(Debug)]
 pub struct PreparedReplay {
     pub load_buffer: Vec<u8>,
-    pub scene_request: [u8; 0x200],
+    pub scene_request: [u8; request::SIZE],
     pub total_frames: u32,
 }
 
@@ -53,19 +53,65 @@ fn region(bytes: &[u8], offset: usize, len: usize) -> Result<&[u8], PrepareError
 
 fn total_frames(raw: &[u8]) -> Result<u32, PrepareError> {
     let runs = region(raw, RUN_OFFSET, MAX_RUNS * 4)?;
-    let mut total = 0u32;
-    for &[a, b, lo, hi] in runs.as_chunks::<4>().0 {
-        let count = u16::from_le_bytes([lo, hi]);
-        if a == 0 && b == 0 && count == 0 {
-            break;
-        }
-        total += u32::from(count);
-    }
-    Ok(total)
+    Ok(crate::replay::runs(runs).map(|r| u32::from(r.count)).sum())
 }
 
 fn write_i32(bytes: &mut [u8], offset: usize, value: i32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+// Preserve constructor-owned fields and the three padding bytes after each slot.
+pub fn fill_request(
+    out: &mut [u8; request::SIZE],
+    raw: &[u8],
+    empty: i32,
+) -> Result<(), PrepareError> {
+    let raw = raw.get(..REPLAY_SIZE).ok_or(PrepareError::ShortReplay)?;
+    out[request::CLEAR].fill(0);
+    write_i32(out, request::KIND, request::REPLAY_KIND);
+    write_i32(out, request::MODE, i32::from(scene::REPLAY));
+    write_i32(out, request::STAGE, i32::from(raw[saved::STAGE]));
+    let field = u16::from_le_bytes(raw[saved::FIELD_04..][..2].try_into().unwrap());
+    write_i32(out, request::FIELD_9C, i32::from(field));
+    for side in 0..TEAMS {
+        for member in 0..MEMBERS {
+            let offset = side * TEAM_SIZE + member * SLOT_SIZE;
+            let source = &raw[saved::PLAYERS + offset..][..SLOT_SIZE];
+            let slot = &mut out[request::PLAYERS + offset..][..SLOT_SIZE];
+            let active = member == 0 && source[saved::CHARACTER] != saved::EMPTY;
+            write_i32(
+                slot,
+                request::CHARACTER,
+                if active {
+                    i32::from(source[saved::CHARACTER])
+                } else {
+                    empty
+                },
+            );
+            write_i32(
+                slot,
+                request::COLOR,
+                if active {
+                    i32::from(source[saved::COLOR] as i8)
+                } else {
+                    0
+                },
+            );
+            write_i32(slot, request::RESERVED, 0);
+            write_i32(
+                slot,
+                request::EXTRA,
+                if active {
+                    i32::from(source[saved::EXTRA])
+                } else {
+                    0
+                },
+            );
+            write_i32(slot, request::FLAG, i32::from(source[saved::FLAG]));
+            slot[request::LAST] = source[saved::LAST];
+        }
+    }
+    Ok(())
 }
 
 pub fn prepare_replay(
@@ -78,31 +124,9 @@ pub fn prepare_replay(
         return Err(PrepareError::InvalidInfoSize);
     }
     let total_frames = total_frames(raw)?;
-    let mut scene_request = [0; 0x200];
-    write_i32(&mut scene_request, 0x08, 0x25);
-    write_i32(&mut scene_request, 0xB8, 0x17);
-    write_i32(&mut scene_request, 0xA0, i32::from(raw[1]));
-    let value = u16::from_le_bytes([raw[4], raw[5]]);
-    write_i32(&mut scene_request, 0x9C, i32::from(value));
-
-    for side in 0..2 {
-        for member in 0..3 {
-            let offset = side * 0x48 + member * 0x18;
-            let pi = region(raw, 0x10 + offset, 0x18)?;
-            let slot = &mut scene_request[0x0C + offset..][..0x18];
-            if member == 0 && pi[0] != 0x3F {
-                write_i32(slot, 0, i32::from(pi[0]));
-                write_i32(slot, 4, i32::from(pi[1] as i8));
-                write_i32(slot, 0xC, i32::from(pi[4]));
-            } else {
-                write_i32(slot, 0, i32::from(empty_character));
-            }
-            write_i32(slot, 0x10, i32::from(pi[6]));
-            slot[0x14] = pi[8];
-        }
-    }
-
-    let mut load_buffer = vec![0; REPLAY_OFFSET + REPLAY_SIZE];
+    let mut scene_request = [0; request::SIZE];
+    fill_request(&mut scene_request, raw, i32::from(empty_character))?;
+    let mut load_buffer = vec![0; LOAD_SIZE];
     if let Some(info) = info {
         load_buffer[INFO_OFFSET..REPLAY_OFFSET].copy_from_slice(info);
     }
@@ -119,6 +143,18 @@ mod tests {
     use super::*;
 
     const EMPTY: u8 = 0x27;
+
+    #[test]
+    fn constructor_bytes_outside_scene_fields_survive() {
+        let raw = vec![0; REPLAY_SIZE];
+        let mut out = [0xAB; request::SIZE];
+        fill_request(&mut out, &raw, 39).unwrap();
+        assert_eq!(out[0], 0xAB);
+        assert_eq!(&out[0x21..0x24], &[0xAB; 3]);
+        assert_eq!(&out[0xC0..0xC8], &[0; 8]);
+        assert_eq!(out[0xC8], 0xAB);
+        assert_eq!(&out[0x28..0x34], &[0; 12]);
+    }
 
     #[test]
     fn scene_matches_both_teams_byte_for_byte() {

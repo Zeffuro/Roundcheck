@@ -182,6 +182,47 @@ impl Canvas {
     pub fn center(&mut self, b: Box2, s: &str, size: i32, c: u32) {
         self.text(b, s, size, c, true)
     }
+    pub fn dropdown(&mut self, b: Box2, s: &str, a: Action) {
+        let [x, y, w, h] = b;
+        let over = inside(b, self.hover);
+        self.panel(
+            b,
+            if over { 0x23303f } else { PANEL },
+            if over { DIM } else { 0x354659 },
+        );
+        self.text([x + 9, y, w - 27, h], s, -13, TEXT, false);
+        for i in 0..4 {
+            self.fill([x + w - 17 + i, y + h / 2 - 2 + i, 8 - 2 * i, 1], DIM);
+        }
+        self.hits.push((b, a))
+    }
+    pub fn segment(&mut self, b: Box2, s: &str, a: Action, on: bool) {
+        let over = inside(b, self.hover);
+        self.panel(
+            b,
+            if on {
+                ACTIVE
+            } else if over {
+                0x293644
+            } else {
+                BG
+            },
+            if on { 0x54775a } else { LINE },
+        );
+        self.center(
+            b,
+            s,
+            -14,
+            if on {
+                LIME
+            } else if over {
+                TEXT
+            } else {
+                DIM
+            },
+        );
+        self.hits.push((b, a))
+    }
     pub fn button(&mut self, b: Box2, s: &str, a: Action, primary: bool) {
         let over = inside(b, self.hover);
         let bg = match (primary, over) {
