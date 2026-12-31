@@ -4,10 +4,23 @@ A lightweight replay manager for Guilty Gear Strive on Windows.
 
 [**Download for Windows x64**](https://github.com/Zeffuro/Roundcheck/releases/latest), extract the ZIP and run `roundcheck-desktop.exe`.
 
+![Ky vs Bridget at frame 3990 with the replay video, health graph, inputs and spacing](.github/screenshots/frame-log.png)
+
 - **Replays** finds your local saves. Use ↑ and ↓ to select a match, Space to check it, and ← and → to step through both input tracks.
 - **Feedback** shows round results, unused meter and your biggest HP losses. Click an exchange to see what happened just before it.
 - **Usage** counts moves and button presses. Click a move to jump between uses.
 - **Frame log** lets you scrub the recording alongside health, inputs and spacing.
+
+<details>
+<summary>More screenshots</summary>
+
+| Replays | Feedback |
+| :---: | :---: |
+| ![Two replays checked and both input tracks visible](.github/screenshots/replays.png) | ![Round results and the three exchanges where Ky lost the most health](.github/screenshots/feedback.png) |
+| **Move usage** | **Recording settings** |
+| ![Most used moves for Ky and Bridget with counts and percentages](.github/screenshots/usage.png) | ![High quality recording at 1080p and 60 fps with game audio](.github/screenshots/recording.png) |
+
+</details>
 
 ## Getting started
 
