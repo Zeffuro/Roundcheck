@@ -426,10 +426,10 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         false,
     );
     c.label(30, 122, 75, "My side", -16, DIM);
-    for seat in 0..2 {
+    for (seat, character) in s.chars.iter().enumerate() {
         c.button(
             [109 + seat as i32 * 167, 118, 158, 33],
-            &format!("P{}    {}", seat + 1, s.chars[seat]),
+            &format!("P{}    {character}", seat + 1),
             Action::Side(seat),
             seat == side,
         );
