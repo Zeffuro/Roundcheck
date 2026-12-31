@@ -23,7 +23,7 @@ fn linked(meta: &Metadata) -> bool {
     meta.is_symlink()
 }
 
-fn check_folder(path: &Path) -> Result<(), String> {
+pub(crate) fn check_folder(path: &Path) -> Result<(), String> {
     let mut ancestors: Vec<_> = path
         .ancestors()
         .filter(|p| !p.as_os_str().is_empty())

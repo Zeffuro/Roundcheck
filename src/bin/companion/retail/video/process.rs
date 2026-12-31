@@ -16,7 +16,7 @@ use windows_sys::Win32::{
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-            SetInformationJobObject,
+            SetInformationJobObject, TerminateJobObject,
         },
         Threading::{
             CREATE_NO_WINDOW, CREATE_SUSPENDED, GetProcessIdOfThread, OpenThread, ResumeThread,
@@ -222,10 +222,27 @@ impl Session {
         let mut session = Self::spawn(cmd)?;
         let stderr = session.child.stderr.take().unwrap();
         let activity = session.activity.clone();
-        let live = session.child.stdin.is_some();
+        let live = session.child.stdin.is_some() && session.child.stdout.is_none();
         session.reader =
             Some(thread::Builder::new().spawn(move || Report::read(stderr, &activity, live))?);
         Ok(session)
+    }
+
+    pub(super) fn output(&mut self) -> Option<std::process::ChildStdout> {
+        self.child.stdout.take()
+    }
+
+    pub(super) fn stop_stream(&mut self) -> Result<()> {
+        if self.reader.is_none() {
+            return Err("FFmpeg already exited.".into());
+        }
+        self.quit();
+        let (exit, report) = self
+            .wait_for(true, Duration::from_secs(2), &OnceLock::new())
+            .inspect_err(|_| {
+                unsafe { TerminateJobObject(self._job.0, 1) };
+            })?;
+        report.validate(exit, false)
     }
 
     pub(super) fn first(&self) -> Option<Instant> {
@@ -251,10 +268,15 @@ impl Session {
     }
 
     fn wait(&mut self, live: bool) -> Result<(ExitStatus, Report)> {
-        self.wait_for(live, TIMEOUT)
+        self.wait_for(live, TIMEOUT, &OnceLock::new())
     }
 
-    fn wait_for(&mut self, live: bool, timeout: Duration) -> Result<(ExitStatus, Report)> {
+    fn wait_for(
+        &mut self,
+        live: bool,
+        timeout: Duration,
+        deadline: &OnceLock<Instant>,
+    ) -> Result<(ExitStatus, Report)> {
         let start = Instant::now();
         loop {
             if let Some(exit) = self.child.try_wait()?
@@ -271,7 +293,8 @@ impl Session {
             if !live {
                 pad::check()?;
             }
-            if start.elapsed() >= timeout {
+            if start.elapsed() >= timeout || deadline.get().is_some_and(|at| Instant::now() >= *at)
+            {
                 return Err("FFmpeg timed out.".into());
             }
             thread::sleep(Duration::from_millis(20));
@@ -279,8 +302,15 @@ impl Session {
     }
 
     pub(super) fn mux(cmd: Command) -> Result<()> {
+        Self::mux_until(cmd, &OnceLock::new())
+    }
+
+    pub(super) fn mux_until(cmd: Command, deadline: &OnceLock<Instant>) -> Result<()> {
+        if deadline.get().is_some_and(|at| Instant::now() >= *at) {
+            return Err("Live finalization timed out.".into());
+        }
         let mut session = Self::launch(cmd)?;
-        let (exit, report) = session.wait_for(false, Duration::from_secs(60))?;
+        let (exit, report) = session.wait_for(false, Duration::from_secs(60), deadline)?;
         report.validate(exit, false)
     }
 
@@ -348,6 +378,19 @@ mod tests {
         .creation_flags(CREATE_NO_WINDOW)
         .env("ROUNDCHECK_PROCESS_FIXTURE", role);
         cmd
+    }
+
+    #[test]
+    fn shutdown_deadline_bounds_running_and_queued_muxes() {
+        let start = Instant::now();
+        let limit = OnceLock::from(start + Duration::from_millis(300));
+        let mut cmd = fixture("encoder");
+        cmd.stdout(Stdio::null());
+        let err = Session::mux_until(cmd, &limit).unwrap_err();
+        assert!(err.to_string().contains("FFmpeg timed out"));
+        let err = Session::mux_until(fixture("encoder"), &limit).unwrap_err();
+        assert!(err.to_string().contains("finalization timed out"));
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

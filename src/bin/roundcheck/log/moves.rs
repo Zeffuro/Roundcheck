@@ -1,21 +1,19 @@
-mod book;
-mod hints;
+pub(crate) mod evidence;
 
-type Entry = (&'static str, &'static str, &'static str);
+use crate::{
+    move_data::{self, Variant},
+    roster,
+};
 
-fn lookup(table: &[Entry], fighter: &str, name: &str) -> Option<&'static str> {
-    let i = table
-        .binary_search_by_key(&(fighter, name), |&(c, s, _)| (c, s))
-        .ok()?;
-    Some(table[i].2)
+fn fighter_name(character: Option<u8>) -> Option<&'static str> {
+    roster::packed(usize::from(character?))
 }
 
 pub(crate) fn hint(character: Option<u8>, name: &str) -> Option<&'static str> {
-    let fighter = roundcheck::CHARACTERS.get(usize::from(character?))?;
-    lookup(hints::HINTS, fighter, name)
+    move_data::active().hint(fighter_name(character)?, name)
 }
 
-fn normal(fighter: Option<&str>, name: &str) -> Option<&'static str> {
+fn normal<'a>(fighter: Option<&str>, name: &str, variants: &'a [Variant]) -> Option<&'a str> {
     let command = name.strip_prefix("NmlAtk")?;
     Some(match command {
         "5A" => "5P",
@@ -37,9 +35,8 @@ fn normal(fighter: Option<&str>, name: &str) -> Option<&'static str> {
         "Air5D" => "j.H",
         "Air5E" => "j.D",
         _ => {
-            let &(_, notation, fighters) =
-                book::VARIANTS.iter().find(|&&(key, _, _)| key == command)?;
-            if fighter.is_some_and(|id| !fighters.contains(&id)) {
+            let (_, notation, fighters) = variants.iter().find(|(key, _, _)| key == command)?;
+            if fighter.is_some_and(|id| !fighters.iter().any(|f| f == id)) {
                 return None;
             }
             notation
@@ -48,13 +45,19 @@ fn normal(fighter: Option<&str>, name: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn label(character: Option<u8>, name: &str) -> Option<String> {
-    let fighter = character.and_then(|id| roundcheck::CHARACTERS.get(usize::from(id)).copied());
+    let fighter = fighter_name(character);
+    let data = move_data::active();
+    shared(fighter, name, &data.variants)
+        .or_else(|| data.verified(fighter?, name).map(str::to_owned))
+}
+
+pub(crate) fn shared(fighter: Option<&str>, name: &str, variants: &[Variant]) -> Option<String> {
     match name {
         "NmlAtkThrow" => return Some("Throw  Ground Throw".into()),
         "NmlAtkAirThrow" => return Some("j.Throw  Air Throw".into()),
         _ => {}
     }
-    if let Some(normal) = normal(fighter, name) {
+    if let Some(normal) = normal(fighter, name, variants) {
         return Some(normal.to_owned());
     }
     let character = fighter?;
@@ -66,11 +69,11 @@ pub(crate) fn label(character: Option<u8>, name: &str) -> Option<String> {
     }
     if character == "A.B.A"
         && let Some(base) = name.strip_suffix("_Moroha")
-        && let Some(attack) = normal(fighter, base)
+        && let Some(attack) = normal(fighter, base, variants)
     {
         return Some(format!("JR {attack}"));
     }
-    lookup(book::MOVES, character, name).map(str::to_owned)
+    None
 }
 
 #[cfg(test)]
@@ -80,18 +83,19 @@ mod tests {
 
     #[test]
     fn inferred_states_do_not_enter_the_move_meter() {
-        for &(fighter, state, expected) in hints::HINTS {
-            let id = CHARACTERS.iter().position(|&s| s == fighter).unwrap() as u8;
-            assert_eq!(hint(Some(id), state), Some(expected));
+        let book = move_data::active();
+        for (fighter, state, expected) in &book.hints {
+            let id = roster::id(fighter).unwrap() as u8;
+            assert_eq!(hint(Some(id), state), Some(expected.as_str()));
             assert_eq!(label(Some(id), state), None);
             assert_eq!(hint(None, state), None);
         }
         for fighter in CHARACTERS {
             assert!(
-                book::MOVES
+                book.moves
                     .iter()
-                    .chain(hints::HINTS)
-                    .any(|&(c, _, _)| c == fighter),
+                    .chain(&book.hints)
+                    .any(|(c, _, _)| c == fighter),
                 "{fighter}"
             );
         }
@@ -100,17 +104,17 @@ mod tests {
     #[test]
     fn roster_keys_are_unique_sorted_and_reachable() {
         let mut previous = None;
-        for &(fighter, state, expected) in book::MOVES {
+        for (fighter, state, expected) in &move_data::active().moves {
             assert!(previous < Some((fighter, state)), "{fighter} {state}");
             previous = Some((fighter, state));
-            let id = CHARACTERS.iter().position(|&n| n == fighter).unwrap() as u8;
+            let id = roster::id(fighter).unwrap() as u8;
             assert!(state.len() <= 32);
             assert!(
                 state
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_')
             );
-            assert_eq!(label(Some(id), state).as_deref(), Some(expected));
+            assert_eq!(label(Some(id), state).as_deref(), Some(expected.as_str()));
             assert_eq!(label(None, state), None);
             assert_eq!(label(Some(255), state), None);
         }
@@ -225,6 +229,40 @@ mod tests {
         assert_eq!(label(Some(30), "NmlAtkC_5C"), None);
         assert_eq!(label(Some(6), "NiceShot_NoHasei"), None);
         assert_eq!(label(Some(6), "Hikimodoshi"), None);
+    }
+
+    #[test]
+    fn reviewed_family_and_stance_starts_exclude_interruptions_and_unseen_variants() {
+        let csv = "qpc,qpc_freq,round,game_frame,p1_hp,p2_hp,p1_act,p2_act
+1,60,1,1,420,420,Kuebiko,ABA_SP1_Land_Moroha
+2,60,1,2,420,420,Kuebiko,ABA_SP1_Land_exe
+3,60,1,3,420,420,Kuebiko,ABA_SP2
+4,60,1,4,420,420,Kuebiko,ABA_SP3_Moroha
+5,60,1,5,420,420,CmnActNokezoriHighLv3,ABA_SP7
+6,60,1,6,420,420,Kuebiko,ABA_SP8
+7,60,1,7,420,420,Kuebiko_exe,ABA_SP2_Moroha";
+        let mut log = crate::log::parse(csv.as_bytes(), true).unwrap();
+        log.characters = Some([6, 26]);
+        let usage = crate::log::usage::analyze(&log);
+        assert_eq!(usage.moves[0].total, 2);
+        assert_eq!(usage.moves[0].rows[0].indices, [0, 5]);
+        assert_eq!(usage.moves[0].rows[0].label, "214P/K/S  Scarecrow");
+        assert_eq!(usage.moves[1].total, 5);
+        for (i, expected) in [
+            (0, "JR 214H  JR Bonding and Dissolving"),
+            (2, "63214P  Changing and Swaying"),
+            (3, "JR 214K  JR Haul and Heed"),
+            (4, "214S  Frenzy and Astonishment"),
+            (5, "623H  Judgment and Sentiment"),
+        ] {
+            let state = &log.samples[i].action[1];
+            assert_eq!(label(Some(26), state).as_deref(), Some(expected));
+            assert_eq!(hint(Some(26), state), None);
+            assert_eq!(label(Some(6), state), None);
+        }
+        assert!(hint(Some(26), "ABA_SP2_Moroha").is_some());
+        assert!(hint(Some(6), "Kuebiko").is_none());
+        assert_eq!(label(Some(26), "Kuebiko"), None);
     }
 
     #[test]

@@ -209,10 +209,18 @@ impl App {
             return Some(self.batch.progress(&message));
         }
         let Some(path) = self.playback.take_completed() else {
+            self.auto.offline_failed(&message);
             return Some(self.batch.halt(&message));
         };
-        if let Err(e) = self.completed_log(path) {
+        if let Err(e) = self
+            .completed_log(path.clone())
+            .and_then(|_| self.auto_done(&path))
+        {
+            self.auto.offline_failed(&e);
             return Some(self.batch.halt(&e));
+        }
+        if message.starts_with("Could not close the offline window.") && self.auto.pending() {
+            self.auto.stop();
         }
         if self.batch.current().is_none() {
             return Some(message);

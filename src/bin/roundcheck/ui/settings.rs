@@ -299,7 +299,7 @@ impl App {
             Action::Mode(mode) => {
                 options.mode = mode;
                 if mode == Mode::Record {
-                    self.recording_page = true;
+                    self.settings_page = 1;
                 }
             }
             Action::ToggleMask => options.mask_hud = !options.mask_hud,
@@ -316,6 +316,9 @@ impl App {
             save(&local()?.join("Roundcheck"), options)?;
         }
         self.options = options;
+        if !self.options.direct {
+            self.auto.check_direct();
+        }
         if self.batch.count() > 0 && !self.playback.running() {
             self.status = self.queue_status();
             return Ok(());

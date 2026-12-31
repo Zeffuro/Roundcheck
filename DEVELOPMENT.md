@@ -17,7 +17,9 @@ Run `python scripts/package.py` from the repository root to build the portable W
 
 ## Data updates
 
-The desktop checks [roster.json](data/roster.json) on GitHub once a day. It uses the last valid roster on launch and falls back to the embedded copy. Append fighters in verified numeric replay ID order. Keep existing rows unchanged. Use `null` for missing mini artwork. Never infer IDs from website order. Roster additions can ship as data. New state mappings and changes to native playback require a build.
+The desktop checks [roster.json](data/roster.json) and [moves.json](data/moves.json) daily. Valid updates take effect on restart. Both files have embedded fallbacks. Append fighters in verified numeric replay ID order. Keep existing rows unchanged. Use `null` for missing mini artwork. Never infer IDs from website order. Changes to native playback require a build.
+
+For missing moves, select a replay with a frame log and choose **Export & files → Export unmapped moves**. Check the inputs and timestamps against gameplay before promoting a hint. Keep rows sorted by fighter and state, preserve verified mappings and increase the move revision.
 
 [The move audit](scripts/check-moves.mjs) compares current Dustloop commands with reviewed snapshots of Spaghetti Lab and StriveLabs. Pinned commits keep the comparison reproducible. Review upstream changes before advancing the pins. “Corroborated” means a Strive Plus declaration supports an inferred Lab mapping. Tentative hints, unresolved states and execution phases stay out of move totals.
 

@@ -37,6 +37,10 @@ fn key_message(key: u8, scan: u8, released: bool) -> (u32, usize, isize) {
 
 impl Window {
     pub fn find(game: &Game) -> Result<Self> {
+        Self::for_pid(unsafe { GetProcessId(game.handle.0) })
+    }
+
+    pub(super) fn for_pid(pid: u32) -> Result<Self> {
         struct Search {
             pid: u32,
             found: Vec<HWND>,
@@ -50,7 +54,7 @@ impl Window {
             1
         }
         let mut search = Search {
-            pid: unsafe { GetProcessId(game.handle.0) },
+            pid,
             found: Vec::new(),
         };
         unsafe { EnumWindows(Some(visit), std::ptr::addr_of_mut!(search) as LPARAM) };

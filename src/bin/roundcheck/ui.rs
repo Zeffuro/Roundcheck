@@ -1,3 +1,7 @@
+mod automatic;
+pub(super) fn closing() -> bool {
+    automatic::closing()
+}
 mod batch;
 mod brief;
 mod clipboard;
@@ -54,13 +58,15 @@ enum Action {
     SetNotation(timeline::Notation),
     SetResult(usize),
     FullData,
+    Evidence,
     Slices,
     Filter(filters::Key),
     Storage(bool),
     Video,
     TogglePlay,
     ToggleMask,
-    SettingsPage(bool),
+    SettingsPage(u8),
+    Auto(automatic::Change),
     Check(usize),
     CheckAll,
     CheckVersion,
@@ -114,7 +120,8 @@ struct App {
     storage: storage::Storage,
     filters: filters::Filters,
     facts: filters::Facts,
-    recording_page: bool,
+    settings_page: u8,
+    auto: automatic::Automatic,
     batch: batch::Batch,
     observations: observations::Index,
     preview: bool,
@@ -202,7 +209,8 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         storage: storage::Storage::load(),
         filters: Default::default(),
         facts: Default::default(),
-        recording_page: false,
+        settings_page: 0,
+        auto: Default::default(),
         batch: Default::default(),
         options: settings::load(),
         recording_csv: None,
@@ -251,6 +259,7 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
             Err(e) => a.status = e,
         }
     } else {
+        a.auto = automatic::Automatic::load(&a.storage);
         a.root = local().ok().map(|p| p.join("GGST/Saved/SaveGames"));
         a.refresh(hwnd);
     }
@@ -306,6 +315,23 @@ impl App {
         if self.scan.is_some() && action != Stop {
             return Ok(());
         }
+        if self.auto.locked()
+            && matches!(
+                action,
+                Storage(_)
+                    | Folder
+                    | ToggleDirect
+                    | Encoder(_)
+                    | Height(_)
+                    | Fps(_)
+                    | ToggleAudio
+                    | ToggleMask
+                    | Quality(_)
+                    | Overlay(_)
+            )
+        {
+            return Err("Turn off automatic recording before changing capture settings.".into());
+        }
         if self.playback.running()
             && matches!(
                 action,
@@ -331,9 +357,20 @@ impl App {
             Speed => self.player.toggle_speed(),
             SetNotation(n) => self.notation.set(n, self.preview)?,
             FullData => self.export_coach()?,
+            Evidence => {
+                let log = self
+                    .linked_log()
+                    .ok_or("Select a replay with a verified frame log.")?;
+                let report = log::moves::evidence::extract(
+                    log,
+                    [self.reference.rows(0), self.reference.rows(1)],
+                );
+                self.status = files::export(&report, "unmapped-moves")?;
+            }
             Slices => self.export_slices()?,
             Filter(key) => self.change_filter(key),
-            SettingsPage(page) => self.recording_page = page,
+            SettingsPage(page) => self.settings_page = page,
+            Auto(change) => self.set_auto(hwnd, change)?,
             Storage(reset) => self.choose_storage(hwnd, reset)?,
             Video => self.video(hwnd)?,
             TogglePlay => self.player.toggle(),
@@ -393,6 +430,7 @@ impl App {
                     },
                 ) {
                     if action == Folder {
+                        self.watcher = Default::default();
                         self.root = path.parent().map(|p| p.to_owned());
                         self.refresh(hwnd);
                     } else {
@@ -401,17 +439,31 @@ impl App {
                         self.slots.retain(|s| s.id != slot.id);
                         self.watcher.external = Some(slot.id.clone());
                         self.slots.insert(0, slot);
+                        self.identify_clips();
                         self.filters = Default::default();
                         self.status = "Replay opened. Refresh reloads the linked folder.".into();
                         self.select(0);
                     }
                 }
             }
+            Stop if self.auto.capturing() => {
+                self.auto.disable()?;
+                self.status = "Live recording turned off.".into();
+            }
+            Stop if self.auto.pending() && !self.playback.running() => {
+                self.auto.stop();
+                self.status =
+                    "Automatic recording paused. Select a mode in Settings to resume.".into();
+            }
             Stop if self.playback.running() => {
+                if self.auto.offline().is_some() {
+                    self.auto.stop();
+                }
                 self.playback.stop();
                 self.status = "Stopping playback. Waiting for the companion to exit.".into();
             }
             Stop => return Ok(()),
+            Launch if self.auto.locked() => return Err("Stop automatic recording first.".into()),
             Launch if self.playback.running() => return Ok(()),
             Launch if !self.preview && self.batch.count() > 0 => self.start_checked(hwnd)?,
             Launch

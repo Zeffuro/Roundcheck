@@ -1,4 +1,5 @@
 mod loopback;
+pub(super) mod rolling;
 use super::Result;
 use std::{
     fs::{self, File},

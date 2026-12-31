@@ -27,7 +27,7 @@ struct Request {
 }
 
 // Steam may inherit a writer. Drain what is available without waiting for pipe EOF.
-fn drain(pipe: &mut (impl Read + AsRawHandle), buffer: &mut Vec<u8>) -> io::Result<()> {
+pub(super) fn drain(pipe: &mut (impl Read + AsRawHandle), buffer: &mut Vec<u8>) -> io::Result<()> {
     let mut available = 0;
     if unsafe {
         PeekNamedPipe(
@@ -221,6 +221,11 @@ impl Playback {
             .as_deref()
             .and_then(|p| p.parent())
             .ok_or("Select a local save.")?;
+        let root = if parent.starts_with(root.join("archive")) {
+            root.join("automatic")
+        } else {
+            root
+        };
         let exe = self
             .companion
             .as_ref()
@@ -376,7 +381,7 @@ impl Playback {
     }
 }
 
-fn slot_number(name: &str) -> Outcome<&str> {
+pub(super) fn slot_number(name: &str) -> Outcome<&str> {
     name.get(3..6)
         .filter(|digits| {
             name.len() == 10

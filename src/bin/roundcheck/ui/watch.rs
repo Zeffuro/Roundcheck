@@ -6,6 +6,7 @@ pub(super) struct Watcher {
     updates: Option<Receiver<Vec<Slot>>>,
     _stop: Option<mpsc::Sender<()>>,
     pub external: Option<String>,
+    rescan: bool,
 }
 
 impl Watcher {
@@ -64,6 +65,7 @@ impl Watcher {
             updates: Some(updates),
             _stop: Some(stop),
             external: None,
+            rescan: false,
         }
     }
 }
@@ -94,7 +96,9 @@ impl App {
             return;
         };
         let (watcher, baseline) = watch::Watcher::start(hwnd, root.clone());
+        let rescan = self.watcher.updates.is_some();
         self.watcher = watcher;
+        self.watcher.rescan = rescan;
         let (tx, rx) = mpsc::channel();
         self.scan = Some(rx);
         self.status = "Reading replay library…".into();
@@ -125,6 +129,11 @@ impl App {
             Ok((slots, n, (index, facts))) => {
                 self.facts = facts;
                 self.observations = index;
+                let warning = if self.watcher.rescan {
+                    self.auto_arrivals(&slots).err()
+                } else {
+                    None
+                };
                 self.keep_draft();
                 let old = self.slots.get(self.selected);
                 let idx = slots
@@ -138,6 +147,7 @@ impl App {
                     .unwrap_or_default();
                 let same = old.zip(slots.get(idx)).is_some_and(|(o, s)| o.id == s.id);
                 self.slots = slots;
+                self.identify_clips();
                 self.batch.retain(&self.slots);
                 let count = self.slots.len();
                 if count == 0 {
@@ -161,6 +171,9 @@ impl App {
                     self.sync_cursor();
                 }
                 self.refilter();
+                if let Some(message) = warning {
+                    self.status = message;
+                }
             }
             Err(e) => self.status = e,
         }
@@ -199,7 +212,6 @@ impl App {
         else {
             return false;
         };
-        let selected = self.slots.get(self.selected);
         if let Some(extra) = self
             .slots
             .iter()
@@ -210,6 +222,8 @@ impl App {
         {
             rows.push(extra.clone());
         }
+        let warning = self.auto_arrivals(&rows).err();
+        let selected = self.slots.get(self.selected);
         let added = merge(&mut rows, &self.slots);
         let index = rows
             .iter()
@@ -221,6 +235,7 @@ impl App {
             self.tab = Section::Replays;
         }
         self.slots = rows;
+        self.identify_clips();
         self.batch.retain(&self.slots);
         if self.slots.is_empty() {
             self.clear_selection();
@@ -238,6 +253,9 @@ impl App {
             1 => "One new replay saved. Check your filters if it is hidden.".to_owned(),
             n => format!("{n} new replays saved. Check your filters if they are hidden."),
         };
+        if let Some(message) = warning {
+            self.status = message;
+        }
         true
     }
 }

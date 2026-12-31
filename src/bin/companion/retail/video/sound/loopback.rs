@@ -111,7 +111,7 @@ fn timestamp(tick: u64) -> Result<Instant> {
 fn receive(
     capture: &IAudioCaptureClient,
     pcm: &mut Pcm<impl std::io::Write>,
-    track: &mut Track,
+    first: &mut impl FnMut(Instant),
 ) -> Result<()> {
     let (mut data, mut count, mut flags, mut tick) = (std::ptr::null_mut(), 0, 0, 0);
     unsafe {
@@ -125,7 +125,7 @@ fn receive(
             return Err("Windows could not timestamp game audio.".into());
         }
         if pcm.origin.is_none() {
-            track.first = timestamp(tick)?;
+            first(timestamp(tick)?);
         }
         let bytes = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
             None
@@ -144,6 +144,17 @@ fn receive(
 }
 
 pub(super) fn record(pid: u32, path: PathBuf, stop: mpsc::Receiver<()>) -> Result<Track> {
+    let (mut track, file) = create(path)?;
+    stream(pid, stop, file, |at| track.first = at)?;
+    Ok(track)
+}
+
+pub(super) fn stream(
+    pid: u32,
+    stop: mpsc::Receiver<()>,
+    file: impl std::io::Write,
+    mut first: impl FnMut(Instant),
+) -> Result<()> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? }
     let _apartment = Apartment;
     let client = activate(pid)
@@ -159,7 +170,6 @@ pub(super) fn record(pid: u32, path: PathBuf, stop: mpsc::Receiver<()>) -> Resul
         )?;
         client.GetService()?
     };
-    let (mut track, file) = create(path)?;
     let mut pcm = Pcm::new(file);
     unsafe {
         client.Start()?;
@@ -176,7 +186,7 @@ pub(super) fn record(pid: u32, path: PathBuf, stop: mpsc::Receiver<()>) -> Resul
                     break;
                 }
             } else {
-                receive(&capture, &mut pcm, &mut track)?;
+                receive(&capture, &mut pcm, &mut first)?;
             }
         }
         Ok(())
@@ -185,6 +195,5 @@ pub(super) fn record(pid: u32, path: PathBuf, stop: mpsc::Receiver<()>) -> Resul
         client.Stop()?;
     }
     result?;
-    pcm.finish()?;
-    Ok(track)
+    pcm.finish()
 }

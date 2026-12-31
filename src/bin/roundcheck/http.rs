@@ -26,6 +26,13 @@ pub fn roster() -> io::Result<Vec<u8>> {
         crate::roster::LIMIT,
     )
 }
+pub fn move_data() -> io::Result<Vec<u8>> {
+    download(
+        "raw.githubusercontent.com",
+        "/Zeffuro/Roundcheck/main/data/moves.json",
+        crate::move_data::LIMIT,
+    )
+}
 pub fn dustloop(path: &str) -> Result<Vec<u8>, String> {
     download("www.dustloop.com", path, 1_048_576).map_err(|e| format!("Dustloop unavailable ({e})"))
 }

@@ -77,7 +77,21 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         }
         WM_SIZE => None,
         WM_TIMER if wp == 6 => {
-            if !a.watch_changes() {
+            let changed = match a.tick_auto(hwnd) {
+                Ok(changed) => changed,
+                Err(e) => {
+                    a.auto.fail(e.clone());
+                    a.status = e;
+                    true
+                }
+            };
+            if a.auto.close_ready() {
+                unsafe {
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                }
+                return Some(0);
+            }
+            if !a.watch_changes() && !changed {
                 return Some(0);
             }
             None
@@ -292,6 +306,7 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             }
         }
         WM_DESTROY => {
+            a.auto.stop();
             a.close_player();
             a.playback.stop();
             unsafe {

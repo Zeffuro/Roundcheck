@@ -5,6 +5,9 @@ use filters::{Key, Status};
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Library,
+    Clips,
+    Clip(automatic::ClipRef),
+    Limit(automatic::Limit),
     Matchup,
     Result,
     State,
@@ -20,6 +23,15 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
     let mut push = |label: &str, action, on| items.push((label.to_owned(), action, on));
     let f = &a.filters;
     match menu {
+        Menu(Kind::Limit(limit)) => {
+            for &n in limit.options() {
+                push(
+                    &limit.title(n),
+                    Auto(automatic::Change::Limit(limit, n)),
+                    a.auto.value(limit) == n,
+                );
+            }
+        }
         Menu(Kind::Encoder) => {
             for (value, label, _) in settings::ENCODERS {
                 push(label, Encoder(value), a.options.encoder == value);
@@ -130,7 +142,35 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
                 push(n.label(), SetNotation(n), n == a.notation);
             }
         }
+        Menu(Kind::Clips) => {
+            if let Some(slot) = a.slots.get(a.selected) {
+                for (key, label) in a.auto.candidates(slot) {
+                    push(&label, Menu(Kind::Clip(key)), false);
+                }
+            }
+        }
+        Menu(Kind::Clip(key)) => {
+            push(
+                "Preview in video player",
+                Auto(automatic::Change::Preview(key)),
+                false,
+            );
+            if let Some(slot) = a.slots.get(a.selected) {
+                push(
+                    &format!(
+                        "Link to {}    {}",
+                        slot.name.trim_end_matches(".sav"),
+                        slot.chars.join(" vs ")
+                    ),
+                    Auto(automatic::Change::Link(key)),
+                    false,
+                );
+            }
+        }
         Menu(Kind::Files) => {
+            if a.linked_log().is_some() {
+                push("Export unmapped moves", Evidence, false);
+            }
             if a.tab == Section::FrameLog && a.log.is_some() {
                 push("Export frame log JSON", Export, false);
             }
@@ -141,6 +181,21 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
                 if a.tab != Section::FrameLog || a.linked_log().is_some() {
                     push("Export slices", Slices, false);
                     push("Export full data", FullData, false);
+                }
+            }
+            if let Some(slot) = a.slots.get(a.selected) {
+                if let Some(label) = a.auto.label(&slot.id) {
+                    push(label, Auto(automatic::Change::Open), false);
+                    push("Unlink live clip", Auto(automatic::Change::Unlink), false);
+                } else if a.auto.has_unlinked() {
+                    push("Link live clip…", Menu(Kind::Clips), false);
+                }
+                if let Some(keep) = a.auto.keep(&slot.id) {
+                    push(
+                        "Protect automatic files",
+                        Auto(automatic::Change::Keep),
+                        keep,
+                    );
                 }
             }
             push("Open CSV or JSONL…", Log, false);
@@ -193,9 +248,14 @@ pub(super) fn pick(a: &App, hwnd: HWND, action: Action, [x, y, _, h]: Box2) -> O
             std::ptr::null(),
         );
         DestroyMenu(popup);
-        items
+        let next = items
             .get((choice as usize).checked_sub(1)?)
-            .map(|row| row.1)
+            .map(|row| row.1)?;
+        if matches!(next, Menu(Kind::Clips | Kind::Clip(_))) {
+            pick(a, hwnd, next, [x, y, 0, h])
+        } else {
+            Some(next)
+        }
     }
 }
 
@@ -206,7 +266,8 @@ pub(super) fn tip(c: &mut Canvas) {
     let text = match action {
         Menu(Kind::Encoder) => "Auto tries your graphics hardware first, then CPU H.264.",
         Menu(Kind::Subtitles) => "Switchable subtitles keep the video image clear.",
-        Menu(Kind::State) => "Has log includes videos. Inputs only has no paired log.",
+        Menu(Kind::State) => "Live clips count as video. They do not create a frame log.",
+        Menu(Kind::Limit(_)) => "Oldest automatic files first. Protected matches stay.",
         ToggleMask => "Covers names and health bars in the top 22% of the video.",
         ToggleDirect => "Start a separate offline Strive session. Close Strive first.",
         ToggleAudio => "Capture Strive audio only. Your microphone stays out.",

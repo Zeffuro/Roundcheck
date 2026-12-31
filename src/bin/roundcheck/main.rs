@@ -13,6 +13,8 @@ mod matching;
 #[cfg(windows)]
 mod model;
 #[cfg(windows)]
+mod move_data;
+#[cfg(windows)]
 mod moves;
 #[cfg(windows)]
 mod roster;
@@ -33,6 +35,7 @@ fn main() {
     let has = |flag: &str| std::env::args_os().skip(1).any(|s| s == flag);
     let preview = has("--preview");
     roster::init(preview);
+    move_data::init(preview);
     if let Err(err) = window::run(preview, has("--tray")) {
         let text: Vec<_> = err.to_string().encode_utf16().chain([0]).collect();
         unsafe {

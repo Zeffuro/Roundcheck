@@ -29,7 +29,7 @@ mod windows;
 use std::{env, path::PathBuf, process::ExitCode, time::Duration};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = r#"Roundcheck | offline replay companion
+const HELP: &str = r#"Roundcheck | replay companion
 
   companion plan   [--saves DIR] [--out DIR]
   companion play   [--slot N] [--saves DIR] [--out DIR] [--timeout SECONDS] [--manual]
@@ -38,6 +38,8 @@ const HELP: &str = r#"Roundcheck | offline replay companion
                    [--height 480|720|1080] [--fps 30|60] [--quality compact|high|max]
                    [--game-audio] [--mask-hud]]
   companion encoders
+  companion live   --out DIR --encoder NAME --height 480|720|1080 --fps 30|60
+                   --quality compact|high|max [--mask-hud] [--game-audio]
   companion play   --theater DIR [--slot N] [--window normal|headless|minimized]
   companion identify [--saves DIR] [--out DIR] [--timeout SECONDS]
   companion probe
@@ -58,6 +60,8 @@ Automatic selection needs the English replay menu. Use --manual to select it you
 Direct uses the separate Roundcheck launcher and DLL for an offline game.
 Fast rechecks saved observations first. Fresh observations still run at 1x.
 Recording needs FFmpeg. Use auto, h264, av1 or a name listed by encoders.
+Live watches the running game window in a prepared output folder. Send end on
+stdin to finish a match. Closing stdin stops capture.
 Quality defaults to high. Compact saves space. Max doubles the high bitrate.
 Roundcheck checks both loaded streams before saving diagnostic observations.
 Only explicit --theater DIR selects legacy GGSTheater playback.
@@ -111,6 +115,16 @@ fn execute() -> Result<()> {
             }
             _ => return Err("Use check-navigation with optional --gamepad only".into()),
         },
+        #[cfg(windows)]
+        "live" => &[
+            "--out",
+            "--encoder",
+            "--height",
+            "--fps",
+            "--quality",
+            "--mask-hud",
+            "--game-audio",
+        ],
         #[cfg(windows)]
         "play" => &[
             "--slot",
@@ -182,7 +196,7 @@ fn execute() -> Result<()> {
         };
         values.insert(name.to_owned(), value);
     }
-    let record = values.contains_key("--record");
+    let record = values.contains_key("--record") || cmd == "live";
     let fast = values.contains_key("--fast");
     let direct = values.contains_key("--direct");
     if direct
@@ -227,6 +241,23 @@ fn execute() -> Result<()> {
             Some(s) => Ok(s.to_str().ok_or("Invalid numeric option")?.parse()?),
         }
     };
+    #[cfg(windows)]
+    if cmd == "live" {
+        let option = |key: &str| {
+            values
+                .get(key)
+                .and_then(|v| v.to_str())
+                .ok_or_else(|| format!("Specify {key}"))
+        };
+        return retail::live(
+            &path("--out").ok_or("Specify --out DIR")?,
+            option("--encoder")?,
+            (number("--height", 0)?, number("--fps", 0)?),
+            option("--quality")?,
+            values.contains_key("--mask-hud"),
+            game_audio,
+        );
+    }
     let load = || {
         queue::read(
             &path("--csv").ok_or("Specify --csv FILE")?,

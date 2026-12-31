@@ -6,7 +6,7 @@ pub(super) type Index = HashMap<String, Vec<PathBuf>>;
 
 pub(super) fn index(roots: Vec<PathBuf>) -> (Index, filters::Facts) {
     let mut index = Index::new();
-    for root in roots {
+    for root in roots.into_iter().flat_map(|r| [r.join("automatic"), r]) {
         if !storage::local_directory(&root) {
             continue;
         }
@@ -207,7 +207,7 @@ impl App {
         self.sample = 0;
     }
 
-    fn refresh_recording(&mut self) {
+    pub(super) fn refresh_recording(&mut self) {
         self.recording_csv = self.log.as_ref().and_then(|log| {
             let id = log.replay_id.as_ref()?;
             let paths = self.observations.get(id).map_or(&[][..], Vec::as_slice);
@@ -216,8 +216,6 @@ impl App {
     }
 
     pub(super) fn open_recording_folder(&self, hwnd: HWND) -> Outcome<()> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::UI::Shell::ShellExecuteW;
         let error = "Recording unavailable. Reopen the verified frame log.";
         let csv = self.recording_csv.as_deref().ok_or(error)?;
         let id = self
@@ -225,11 +223,17 @@ impl App {
             .and_then(|log| log.replay_id.as_deref())
             .ok_or(error)?;
         let folder = recording_folder(csv, id).ok_or(error)?;
+        Self::open_media(hwnd, &folder, false)
+    }
+
+    pub(super) fn open_media(hwnd: HWND, folder: &Path, play: bool) -> Outcome<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
         let path: Vec<_> = folder.as_os_str().encode_wide().chain([0]).collect();
         let result = unsafe {
             ShellExecuteW(
                 hwnd,
-                w!("explore"),
+                if play { w!("open") } else { w!("explore") },
                 path.as_ptr(),
                 std::ptr::null(),
                 std::ptr::null(),
@@ -287,11 +291,13 @@ impl App {
             .replay_id
             .as_ref()
             .ok_or("Check finished without a verified replay link.")?;
-        if let Some(expected) = self.batch.current() {
+        if let Some(expected) = self.batch.current().or(self.auto.offline()) {
             if expected.id != *id {
                 return Err("The finished log belongs to another replay.".into());
             }
-            if self.batch.recording() && recording_folder(&path, id).is_none() {
+            if (self.batch.recording() || self.auto.offline().is_some())
+                && recording_folder(&path, id).is_none()
+            {
                 return Err("The recording did not finish. Check the output folder.".into());
             }
         }
@@ -306,6 +312,7 @@ impl App {
         if self.slots.get(self.selected).is_some_and(|s| &s.id == id) {
             self.set_log(path, log);
         }
+        self.identify_clips();
         Ok(())
     }
 }

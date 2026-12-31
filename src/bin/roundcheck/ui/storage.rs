@@ -149,7 +149,9 @@ impl Storage {
             let roots = self.roots();
             for path in paths {
                 if let Some(root) = path.ancestors().nth(3)
-                    && roots.iter().any(|r| r == root)
+                    && roots
+                        .iter()
+                        .any(|r| r == root || r.join("automatic") == root)
                     && local_directory(root)
                 {
                     return Ok(root.to_owned());

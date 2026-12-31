@@ -412,6 +412,9 @@ unsafe extern "system" fn window_proc(
                 return 0;
             }
             WM_CLOSE => {
+                if super::ui::closing() {
+                    return 0;
+                }
                 DestroyWindow(hwnd);
                 return 0;
             }

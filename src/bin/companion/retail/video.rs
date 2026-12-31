@@ -1,3 +1,4 @@
+pub(super) mod live;
 mod mux;
 mod process;
 mod sound;
@@ -230,6 +231,10 @@ impl Prepared {
     }
 
     fn encode(&self, source: &str) -> Command {
+        self.encode_graph(source, "", 2)
+    }
+
+    fn encode_graph(&self, source: &str, split: &str, key_seconds: u32) -> Command {
         let fps = self.format.fps;
         let mask = if self.format.mask_hud {
             "drawbox=x=0:y=0:w=iw:h=ih*0.22:color=black:t=fill,"
@@ -244,9 +249,11 @@ impl Prepared {
             "pipe:2",
             "-filter_complex",
         ])
-        .arg(format!("{source},{FILTERS}{mask}fps={fps},format=nv12[v]"))
+        .arg(format!(
+            "{source},{FILTERS}{split}{mask}fps={fps},format=nv12[v]"
+        ))
         .args(["-map", "[v]", "-an", "-c:v", self.encoder, "-g"])
-        .arg((fps * 2).to_string());
+        .arg((fps * key_seconds).to_string());
         let compact = self.format.quality == Quality::Compact;
         match self.encoder {
             "av1_nvenc" if compact => cmd.args(["-preset", "p5", "-rc", "cbr"]),

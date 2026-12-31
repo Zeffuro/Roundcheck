@@ -5,12 +5,14 @@ pub(super) type Facts = HashMap<String, Fact>;
 #[derive(Default)]
 pub(super) struct Fact {
     pub video: bool,
+    pub bars: Vec<[u8; 2]>,
     score: Option<[u32; 2]>,
 }
 impl Fact {
     pub fn new(log: &log::Log, video: bool) -> Self {
         Self {
             video,
+            bars: automatic::expected(log),
             score: log::review::score(log),
         }
     }
@@ -99,7 +101,7 @@ pub(super) fn badge(slot: &Slot, fact: Option<&Fact>, long: bool) -> String {
 }
 
 impl Filters {
-    fn matches(&self, s: &Slot, fact: Option<&Fact>) -> bool {
+    fn matches(&self, s: &Slot, fact: Option<&Fact>, live: bool) -> bool {
         self.version.is_none_or(|v| s.version == v)
             && self.pair.as_ref().is_none_or(|pair| {
                 pair == &s.chars || pair[1] == s.chars[0] && pair[0] == s.chars[1]
@@ -107,8 +109,8 @@ impl Filters {
             && match self.status {
                 Status::All => true,
                 Status::Log => fact.is_some(),
-                Status::Video => fact.is_some_and(|f| f.video),
-                Status::Inputs => fact.is_none(),
+                Status::Video => live || fact.is_some_and(|f| f.video),
+                Status::Inputs => !live && fact.is_none(),
             }
             && self.result.is_none_or(|r| result(s, fact).0 == r)
     }
@@ -119,7 +121,16 @@ impl App {
         self.slots
             .iter()
             .enumerate()
-            .filter_map(|(i, s)| self.filters.matches(s, self.facts.get(&s.id)).then_some(i))
+            .filter_map(|(i, s)| {
+                self.filters
+                    .matches(
+                        s,
+                        self.facts.get(&s.id),
+                        matches!(self.filters.status, Status::Video | Status::Inputs)
+                            && self.auto.has_clip(&s.id),
+                    )
+                    .then_some(i)
+            })
             .collect()
     }
     pub(super) fn neighbor(&self, delta: isize) -> Option<usize> {
@@ -211,6 +222,7 @@ mod tests {
         slot.review.result = 0;
         let fact = Fact {
             video: true,
+            bars: vec![],
             score: Some([2, 0]),
         };
         let f = Filters {
@@ -220,22 +232,22 @@ mod tests {
             status: Status::Video,
         };
         assert_eq!(badge(&slot, Some(&fact), false), "W 2-0");
-        assert!(!f.matches(&slot, Some(&fact)));
+        assert!(!f.matches(&slot, Some(&fact), false));
         slot.review.side = 1;
-        assert!(f.matches(&slot, Some(&fact)));
+        assert!(f.matches(&slot, Some(&fact), false));
         assert_eq!(badge(&slot, Some(&fact), false), "L 0-2");
-        assert!(!f.matches(&slot, None));
+        assert!(!f.matches(&slot, None, false));
         let inputs = Filters {
             status: Status::Inputs,
             ..Default::default()
         };
-        assert!(inputs.matches(&slot, None));
-        assert!(!inputs.matches(&slot, Some(&fact)));
+        assert!(inputs.matches(&slot, None, false));
+        assert!(!inputs.matches(&slot, Some(&fact), false));
         slot.review.hide_result = true;
         assert_eq!(badge(&slot, Some(&fact), false), "");
         slot.review.hide_result = false;
         slot.review.result = 1;
-        assert!(!f.matches(&slot, Some(&fact)));
+        assert!(!f.matches(&slot, Some(&fact), false));
         assert_eq!(badge(&slot, Some(&fact), false), "Win");
     }
 }

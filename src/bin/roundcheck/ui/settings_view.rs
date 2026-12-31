@@ -6,12 +6,16 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     let w = width - 60;
     let o = a.options;
     c.label(30, 75, 165, "Settings", -27, TEXT);
-    for (x, label, page) in [(196, "General", false), (320, "Recording", true)] {
+    for (x, label, page) in [
+        (196, "General", 0),
+        (320, "Recording", 1),
+        (444, "Automatic", 2),
+    ] {
         c.segment(
             [x, 76, 116, 34],
             label,
             Action::SettingsPage(page),
-            a.recording_page == page,
+            a.settings_page == page,
         );
     }
     c.label(
@@ -22,6 +26,9 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         -14,
         DIM,
     );
+    if a.settings_page == 2 {
+        return automatic::paint(a, c, width);
+    }
     c.panel([30, 122, w, 79], PANEL, LINE);
     c.label(48, 133, 145, "Playback", -16, TEXT);
     for (mode, label, offset, width) in [
@@ -77,7 +84,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             DIM,
         );
     }
-    if a.recording_page {
+    if a.settings_page == 1 {
         recording(a, c, width);
         return;
     }

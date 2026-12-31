@@ -34,6 +34,17 @@ Compact can lose fine detail in motion. High and Max allow hardware encoders to 
 
 Use **Export & files → Open recording folder** in Frame log to find `replay.mp4`. Keep `replay.ass` alongside it for subtitles. Keep `observed.csv`, `verified-inputs.json` and `video-ms.json` together for review. The log can contain repeated or missing samples even after both input buffers match.
 
+## Automatic recording
+
+Leave Roundcheck open and pick a mode in **Settings → Automatic**. Both use your recording quality, folder and audio settings.
+
+- **Live matches** watches the Strive window without loading a DLL. FFmpeg continuously encodes a rolling buffer on disk, keeping about five seconds before the match HUD appears. This can include menus. HUD detection is experimental and can miss or split matches. Game audio is optional. Clips have no frame log or subtitles.
+- **After playing** queues new saves while you play. Twelve seconds after Strive closes, Roundcheck starts offline playback with Direct DLL for video and frame logs. Closing Roundcheck clears the queue.
+
+Live clips include a small `health.json` with estimates from both health bars sampled five times a second, even when names are hidden. Roundcheck checks unpaired clips again as saves and logs arrive. It compares duration and save time, or both health histories when a log is available. These links are estimates. Use **Export & files** to play, unlink or pair a clip yourself. Unlinking prevents automatic relinking. Use offline playback for frame accuracy.
+
+Set a video count, a size limit or both. **Replay archive** keeps a separate number of save copies. After a new save, Roundcheck removes the oldest eligible automatic files in that folder first. It skips protected, changed, busy and newest files, so disk usage can exceed the limit. **Export & files → Protect automatic files** keeps a match outside the limits. Original saves, manual recordings, notes and logs stay in place.
+
 ## Sharing a match
 
 **Export & files** groups the local export options. **Copy for coach** copies a short brief. **Export slices** includes up to six 90-frame windows. **Export full data** includes both input tracks and all available paired samples. These exports omit names, profile links and notes. Check **Copy with notes** before sharing. Files stay local unless you share them.

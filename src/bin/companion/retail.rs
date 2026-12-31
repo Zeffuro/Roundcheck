@@ -15,6 +15,7 @@ pub use capture::observe;
 use std::{env, ffi::OsString, io, mem::size_of, os::windows::ffi::OsStringExt, path::PathBuf};
 pub use theater::play;
 pub use video::encoders;
+pub use video::live::run as live;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     System::{

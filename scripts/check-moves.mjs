@@ -82,6 +82,14 @@ function evidence(code, state, move, effects) {
 }
 
 function checkDustloop(moves, state, input, name) {
+  if (state === 'Kuebiko') {
+    assert.equal(input, '214P/K/S')
+    assert.equal(name, 'Scarecrow')
+    for (const button of 'PKS') {
+      assert.deepEqual([...moves.get('214' + button)], [button + ' ' + name], state)
+    }
+    return
+  }
   let command = input
   if (state.startsWith('YOYO_')) command = input.replace(/^j\./, '').replace(/^214[SH]$/, '214S/H')
   if (state.startsWith('ELP_Special1_')) command = input.slice(0, -1) + 'S/H'
@@ -100,22 +108,44 @@ function checkDustloop(moves, state, input, name) {
   assert.equal(name, expected, state + ' ' + command)
 }
 
-const fighters = await roster('src/catalog.rs', 'CHARACTERS')
+const fixed = await roster('src/catalog.rs', 'CHARACTERS')
 const manifest = JSON.parse(await local('data/roster.json'))
 assert.equal(manifest.version, 1)
 assert(manifest.characters.every((f, i) => f.id === i))
-const prefix = manifest.characters.slice(0, fighters.length)
-assert.deepEqual(prefix.map(f => f.name), fighters)
-const names = prefix.map(f => f.dustloop)
-assert.equal(fighters.length, names.length)
-const bookSource = await local('src/bin/roundcheck/log/moves/book.rs')
-const book = bookSource.split('const MOVES:')[1].split('= &[')[1]
-const variantList = bookSource.split('const VARIANTS:')[1].split('= &[')[1].split('];')[0]
-const variant = /\(\s*"(\w+)",\s*"([^"]+)",\s*&\[([^\]]+)\],?\s*\),/g
-assert.equal(variantList.replace(variant, '').trim(), '', 'unparsed normal variant')
-const variants = [...variantList.matchAll(variant)]
-const pattern = /\(\s*"([^"]+)",\s*"(\w+)",\s*"([^"]+?)  ([^"]+)",?\s*\),/g
-assert.equal(book.replace(pattern, '').trim(), '];', 'unparsed book entry')
+const fighters = manifest.characters.map(f => f.name)
+assert.deepEqual(fighters.slice(0, fixed.length), fixed)
+const names = manifest.characters.map(f => f.dustloop)
+const raw = await local('data/moves.json')
+assert(Buffer.byteLength(raw) <= 512 * 1024)
+const book = JSON.parse(raw)
+assert.deepEqual(Object.keys(book).sort(), ['hints', 'moves', 'revision', 'variants', 'version'])
+assert.equal(book.version, 1)
+assert(Number.isInteger(book.revision) && book.revision > 0 && book.revision <= 0xffffffff)
+const {variants} = book
+const keys = new Set()
+for (const variant of variants) {
+  assert.equal(variant.length, 3)
+  const [key, label, members] = variant
+  assert(/^\w{1,26}$/.test(key) && label && !keys.has(key))
+  keys.add(key)
+  assert(members.length && new Set(members).size === members.length && members.every(f => fighters.includes(f)))
+}
+function entries(list) {
+  let previous = ''
+  return list.map(row => {
+    assert.equal(row.length, 3)
+    const [fighter, state, label] = row
+    const key = fighter + ' ' + state
+    assert(fighters.includes(fighter) && /^\w{1,32}$/.test(state) && key > previous, key)
+    previous = key
+    const parts = label.split('  ')
+    assert.equal(parts.length, 2, key)
+    assert(parts.every(part => part.length && part.trim() === part), key)
+    return [fighter, state, ...parts]
+  })
+}
+const rows = entries(book.moves)
+const inferred = entries(book.hints)
 const data = JSON.parse(await load(lab + 'moves.json'))
 assert.equal(data.common.NmlAtkThrow[1], 'Ground Throw')
 assert.equal(data.common.NmlAtkAirThrow[1], 'Air Throw')
@@ -124,15 +154,12 @@ const effects = await load(strive + 'ue4ss/StriveLabs_colors/effect_uses.txt')
 const dust = await dustloop()
 const aliases = {Ino:'I-No', Jacko:'Jack-O', HappyChaos:'Happy Chaos', Zato:'Zato-1'}
 const counts = {}
-const rows = [...book.matchAll(pattern)]
-const hints = (await local('src/bin/roundcheck/log/moves/hints.rs')).split('= &[')[1]
-assert.equal(hints.replace(pattern, '').trim(), '];', 'unparsed hint')
-const inferred = [...hints.matchAll(pattern)]
 const reviewed = {
-  'A.B.A': ['ABA_SP1_Land', 'ABA_SP3', 'ABA_SP5', 'ABA_SP5_Moroha', 'ABA_SP6', 'ABA_SP6_Moroha'],
+  'A.B.A': ['ABA_SP1_Land', 'ABA_SP1_Land_Moroha', 'ABA_SP2', 'ABA_SP3', 'ABA_SP3_Moroha',
+    'ABA_SP5', 'ABA_SP5_Moroha', 'ABA_SP6', 'ABA_SP6_Moroha', 'ABA_SP7', 'ABA_SP8'],
   Ky: ['Lightning'],
   Unika: ['UNI_SP00_Edge', 'UNI_SP03_Dipper', 'UNI_SP04_Sever', 'UNI_SP05_Slash', 'UNI_ULT00_MDBuster'],
-  Faust: ['NiceShot'],
+  Faust: ['NiceShot', 'Kuebiko'],
 }
 const followUps = {
   'Faust NmlAtk5D2nd': '5HH',
@@ -147,7 +174,6 @@ function gapKind(state, move, tentative) {
   if (/exe(?:_Far)?$/i.test(state) || move.category === 'other' && move.flags.includes('nonattack')) return 'nonmove'
   return 'additional'
 }
-for (const [, fighter] of [...rows, ...inferred]) assert(fighters.includes(fighter))
 for (const [id, fighter] of fighters.entries()) {
   const moves = dust.get(names[id])
   assert(moves?.has('6D or 4D') && moves.has('j.6D or j.4D'), fighter)
@@ -158,28 +184,28 @@ for (const [id, fighter] of fighters.entries()) {
     if (fighter === 'A.B.A') assert(inputs.has('JR ' + cmd))
   }
   if (fighter === 'Leo') for (const key of 'PKSHD') assert(inputs.has('bt.' + key))
-  for (const [, , label, members] of variants) {
+  for (const [, label, members] of variants) {
     const input = label === 'f.S follow-up' ? 'f.SS' : label
-    assert.equal(inputs.has(input), members.includes('"' + fighter + '"'), fighter + ' ' + input)
+    assert.equal(inputs.has(input), members.includes(fighter), fighter + ' ' + input)
   }
   const character = aliases[fighter] ?? fighter
   const source = data.moves[character]
   const code = Object.keys(data.characters.codes).find(k => data.characters.codes[k] === character)
-  const selected = rows.filter(([, f]) => f === fighter)
-  const possible = inferred.filter(([, f]) => f === fighter)
-  const tentative = new Set(possible.map(r => r[2]))
+  const selected = rows.filter(([f]) => f === fighter)
+  const possible = inferred.filter(([f]) => f === fighter)
+  const tentative = new Set(possible.map(r => r[1]))
   assert.equal(tentative.size, possible.length)
-  for (const [, , state, input, name] of possible) {
+  for (const [, state, input, name] of possible) {
     assert(source[state].flags.includes('inferred'), state)
     assert.equal(source[state].notation, input, state)
-    assert(!selected.some(r => r[2] === state), state)
+    assert(!selected.some(r => r[1] === state), state)
     if (fighter === 'Robo-Ky' && name === 'Level unknown') {
       for (const level of [1,2,3]) assert(moves.has(input + ' Level ' + level), state)
     } else {
       assert.deepEqual([...moves.get(input)], [name], state)
     }
   }
-  for (const [, , state, input, name] of selected) {
+  for (const [, state, input, name] of selected) {
     const normal = followUps[fighter + ' ' + state]
     if (normal) {
       assert.equal(input, normal)
@@ -206,7 +232,8 @@ for (const [id, fighter] of fighters.entries()) {
       if (fighter === 'Faust' && state === 'NiceShot') notation = notation.replaceAll('~', ' ')
       assert.equal(input, notation, state)
       if (reviewed[fighter]?.includes(state)) {
-        assert(move.flags.includes('inferred') && move.category === (state === 'UNI_ULT00_MDBuster' ? 'super' : 'special'), state)
+        assert(move.flags.includes(state === 'Kuebiko' ? 'nonattack' : 'inferred'), state)
+        assert.equal(move.category, state === 'UNI_ULT00_MDBuster' ? 'super' : 'special', state)
         assert.equal(move.name.replace(' (from Pull Back)', ''), name, state)
         kind = 'observed'
       } else {
@@ -219,7 +246,7 @@ for (const [id, fighter] of fighters.entries()) {
     console.log(fighter, selected.length, 'mapped, absent from Lab')
     continue
   }
-  const mapped = new Set(selected.map(r => r[2]))
+  const mapped = new Set(selected.map(r => r[1]))
   const groups = {hint: [], additional: [], nonmove: []}
   for (const [state, move] of Object.entries(source)) {
     if (!mapped.has(state)) groups[gapKind(state, move, tentative)].push(state)

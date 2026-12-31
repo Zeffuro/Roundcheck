@@ -30,6 +30,8 @@ Direct playback loads a DLL into a separate offline Strive session. It requires 
 
 For recording and video preview, run `Install FFmpeg.cmd` once or use your own [FFmpeg](https://ffmpeg.org/download.html) build. In **Settings → Recording**, choose **Record video**. Try **1080p, 60 fps, High**. Game audio is optional.
 
+Want to record automatically? Choose **Live matches** or **After playing** in **Settings → Automatic**. You can limit disk use and keep copies of new replays. Everything starts off.
+
 [Recording and troubleshooting](COMPANION.md) | [Build and update](DEVELOPMENT.md) | [MIT license](LICENSE)
 
 ## Credits

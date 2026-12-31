@@ -89,6 +89,15 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         c.label(c.w - 165, 18, 150, "●   PREVIEW", -14, LIME);
     } else if a.playback.stopping() {
         c.center([c.w - 170, 13, 146, 38], "Stopping…", -14, DIM);
+    } else if !a.playback.running() && (a.auto.capturing() || a.auto.pending()) {
+        let label = if a.auto.recording() {
+            "Stop recording"
+        } else if a.auto.capturing() {
+            "Stop live watch"
+        } else {
+            "Cancel queue"
+        };
+        c.button([c.w - 170, 13, 146, 38], label, Stop, false);
     } else if a.tab == Section::Replays || a.playback.running() {
         let batch_title;
         let title = if a.playback.running() {
@@ -231,6 +240,7 @@ fn replays(a: &mut App, c: &mut Canvas) {
             if opponent == 1 { LILAC } else { LIME },
         );
         let fact = a.facts.get(&s.id);
+        let live = a.auto.has_clip(&s.id);
         let badge = filters::badge(s, fact, false);
         let checks = !a.preview && s.path.is_some() && (inside(b, c.hover) || a.batch.count() > 0);
         let right = if checks { 254 } else { 282 };
@@ -255,15 +265,21 @@ fn replays(a: &mut App, c: &mut Canvas) {
         c.label(
             69,
             y + 25,
-            right - 69 - if fact.is_some() { 36 } else { 0 },
+            right - 69 - if fact.is_some() || live { 36 } else { 0 },
             &format!("{name}    {date}"),
             13,
             DIM,
         );
-        if let Some(fact) = fact {
+        if fact.is_some() || live {
             c.center(
                 [right - 35, y + 26, 35, 20],
-                if fact.video { "Vid" } else { "Log" },
+                if live {
+                    "Live"
+                } else if fact.is_some_and(|f| f.video) {
+                    "Vid"
+                } else {
+                    "Log"
+                },
                 -12,
                 LILAC,
             );

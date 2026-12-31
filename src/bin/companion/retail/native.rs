@@ -122,7 +122,7 @@ impl Reference {
     }
 }
 
-fn publish_video(output: &std::path::Path, destination: &std::path::Path) -> Result<()> {
+pub(super) fn publish_video(output: &std::path::Path, destination: &std::path::Path) -> Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let wide = |p: &std::path::Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
     let source = wide(output);

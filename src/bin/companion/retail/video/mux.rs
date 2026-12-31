@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-fn filter(video: Instant, audio: Instant) -> String {
+pub(super) fn filter(video: Instant, audio: Instant) -> String {
     let samples = |start: Instant, end: Instant| {
         (end.duration_since(start).as_nanos() * 48_000 + 500_000_000) / 1_000_000_000
     };
