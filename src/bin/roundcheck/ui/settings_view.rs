@@ -16,13 +16,14 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     let o = a.options;
     c.label(30, 75, 165, "Settings", -27, TEXT);
     for (x, label, page) in [
-        (196, "General", 0),
-        (320, "Recording", 1),
-        (444, "Automatic", 2),
-        (568, "Updates", 3),
+        (158, "General", 0),
+        (270, "Recording", 1),
+        (382, "Automatic", 2),
+        (494, "Updates", 3),
+        (606, "Quick start", 4),
     ] {
         c.segment(
-            [x, 76, 116, 34],
+            [x, 76, 106, 34],
             label,
             Action::SettingsPage(page),
             a.settings_page == page,
@@ -44,6 +45,9 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             Action::Setup(setup::Change::Check),
             false,
         );
+    }
+    if a.settings_page == 4 {
+        return setup::guide(a, c, width);
     }
     if a.settings_page == 3 {
         return setup::paint(a, c, width);
@@ -94,7 +98,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             &format!(
                 "{hint}    {}",
                 if o.direct {
-                    "Offscreen playback closes Strive afterward."
+                    "Strive may appear briefly at startup and closes after playback."
                 } else {
                     "Choose Direct DLL for a queue."
                 }

@@ -1,7 +1,9 @@
 use super::{Action, App, draw::*, log, timeline::index};
 
+mod background;
 mod data;
 mod phase;
+pub(super) use phase::meter;
 #[cfg(test)]
 mod tests;
 
@@ -62,6 +64,10 @@ struct Band {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    background: background::Background,
+    pub(super) conflicts: log::review::Conflicts,
+    pub(super) kos: Vec<usize>,
+    pub(super) score: Option<[u32; 2]>,
     rounds: Vec<Band>,
     shades: Vec<Band>,
     pins: Vec<Pin>,
@@ -228,7 +234,7 @@ impl Axis {
 
 fn readout(
     c: &mut Canvas,
-    cache: &Cache,
+    a: &App,
     log: &log::Log,
     [x, y, w, h]: Box2,
     i: usize,
@@ -252,12 +258,20 @@ fn readout(
             p.style().1,
         );
     } else {
-        c.center([x + 122, y, w - 124, line], "Last known moves", 12, DIM);
+        c.center([x + 122, y, w - 124, line], "State and last move", 12, DIM);
     }
     for (seat, color) in PLAYERS.into_iter().enumerate() {
         let hp =
             s.hp.map_or_else(|| "?".into(), |pair| pair[seat].to_string());
-        let label = format!("P{}  {hp} HP    {}", seat + 1, cache.last_move(seat, i));
+        let detail = meter(a, log, seat, i);
+        let cue = detail.status(s.frame).map(|p| p.0).or(detail.context);
+        let last = a.landmarks.last_move(seat, i);
+        let state = cue.as_deref().unwrap_or(&detail.label);
+        let mut label = format!("P{}  {hp} HP    {state}", seat + 1);
+        if state != last {
+            label.push_str("    ");
+            label.push_str(last);
+        }
         c.center(
             [x + seat as i32 * (w / 2) + 2, y + line, w / 2 - 4, line],
             &label,
@@ -314,15 +328,11 @@ pub(super) fn chart(a: &App, c: &mut Canvas, log: &log::Log, [x, y, w, h]: Box2)
         last,
         replay: false,
     };
-    axis.bands(c, cache);
+    cache.background.paint(a, c, log, &axis);
     let bottom = y + h - 49;
     let top = y + 57;
     let height = bottom - top;
-    for step in 0..=4 {
-        c.fill([left, top + step * height / 4, width, 1], LINE);
-    }
-    plot(c, log, [left, top, width, height], first, last);
-    rails(a, c, log, &axis, bottom + 4);
+    overlays(a, c, log, &axis, bottom + 4);
     let selected = a.sample.min(last);
     c.fill([axis.x(selected), y + 17, 1, h - 17], TEXT);
     c.hits.push((area, Action::Seek));
@@ -363,7 +373,7 @@ pub(super) fn chart(a: &App, c: &mut Canvas, log: &log::Log, [x, y, w, h]: Box2)
     });
     readout(
         c,
-        cache,
+        a,
         log,
         [left, y - 82, width, 42],
         i,
@@ -381,6 +391,7 @@ fn rails(a: &App, c: &mut Canvas, log: &log::Log, axis: &Axis, y: i32) {
             if i <= axis.last
                 && log.samples[i].action[seat] == log.samples[start].action[seat]
                 && log.samples[i].round == log.samples[start].round
+                && data::adjacent(&log.samples[i - 1], &log.samples[i])
             {
                 continue;
             }
@@ -391,19 +402,22 @@ fn rails(a: &App, c: &mut Canvas, log: &log::Log, axis: &Axis, y: i32) {
                     [left, top, width, 19],
                     if seat == 0 { 0x163b40 } else { 0x412936 },
                 );
-                if axis.last - axis.first < 500 {
-                    phase::paint(a, c, log, axis, seat, start..i, top);
-                }
                 c.fill([left, top, 1, 18], color);
-                if width > 29 {
-                    c.label(
-                        left + 3,
-                        top,
-                        width - 4,
-                        &super::units::label(log, &log.samples[start], seat),
-                        12,
-                        color,
-                    );
+                let zoomed = axis.last - axis.first < 500;
+                let reaction = phase::reaction_color(&log.samples[start].action[seat]);
+                if let Some(tint) = reaction
+                    && log::usage::consistent_action(&log.samples, seat, start)
+                {
+                    c.fill([left, top, width, 3], tint);
+                }
+                if zoomed || width > 29 {
+                    let detail = meter(a, log, seat, start);
+                    if zoomed {
+                        detail.paint_estimate(c, log, axis, start..i, seat, top);
+                    }
+                    if width > 29 {
+                        c.label(left + 3, top, width - 4, &detail.rail(), 12, color);
+                    }
                 }
             }
             start = i;
@@ -421,6 +435,9 @@ fn rails(a: &App, c: &mut Canvas, log: &log::Log, axis: &Axis, y: i32) {
             previous = s.masks[seat];
         }
     }
+}
+
+fn overlays(a: &App, c: &Canvas, log: &log::Log, axis: &Axis, y: i32) {
     if let Some(slot) = a.slots.get(a.selected)
         && a.linked_log().is_some()
     {
@@ -485,7 +502,7 @@ pub(super) fn timeline(a: &App, c: &mut Canvas, rect: Box2) {
     {
         readout(
             c,
-            cache,
+            a,
             log,
             tip,
             i,

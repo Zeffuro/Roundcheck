@@ -88,8 +88,7 @@ impl App {
     }
 }
 
-fn basis(log: &log::Log) -> String {
-    let count = log::review::conflicts(log);
+fn basis(log: &log::Log, count: &log::review::Conflicts) -> String {
     let status = if log.missing != 0
         || log
             .coverage
@@ -110,11 +109,11 @@ fn basis(log: &log::Log) -> String {
     }
 }
 
-fn summary(c: &mut Canvas, log: &log::Log, side: usize) {
+fn summary(c: &mut Canvas, log: &log::Log, side: usize, cache: &landmarks::Cache) {
     use log::review;
-    let kos = review::kos(log);
+    let kos = &cache.kos;
     let bursts = review::bursts(log);
-    let result = if let Some(score) = review::score(log) {
+    let result = if let Some(score) = cache.score {
         let outcome = if score[side] > score[1 - side] {
             "Win"
         } else {
@@ -122,7 +121,7 @@ fn summary(c: &mut Canvas, log: &log::Log, side: usize) {
         };
         format!("Observed    {outcome}  {}-{}", score[side], score[1 - side])
     } else {
-        super::review::score_label(log, side)
+        super::review::score_label(cache, log, side)
     };
     let count = |seat| {
         if !review::has_names(log, seat) {
@@ -442,7 +441,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         "Synthetic preview".to_owned()
     } else {
         linked
-            .map(basis)
+            .map(|log| basis(log, &a.landmarks.conflicts))
             .unwrap_or_else(|| "Replay inputs only".into())
     };
     c.label(
@@ -455,7 +454,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     );
     if let Some(log) = linked {
         losses(a, c, s, log);
-        summary(c, log, side);
+        summary(c, log, side, &a.landmarks);
     } else {
         input_only(a, c, s);
     }

@@ -100,6 +100,16 @@ fn check(dir: Option<PathBuf>) -> Vec<Check> {
     rows
 }
 impl Checks {
+    pub(super) fn result(&self, key: &str) -> (&str, bool) {
+        if self.worker.is_some() {
+            return ("Checking…", false);
+        }
+        self.data
+            .iter()
+            .find(|r| r.0 == key)
+            .map(|r| (r.1.as_str(), r.2))
+            .unwrap_or(("Run setup checks to retry.", false))
+    }
     pub(super) fn start(&mut self, dir: Option<PathBuf>) {
         if self.worker.is_some() {
             return;

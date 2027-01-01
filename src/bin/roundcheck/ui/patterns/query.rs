@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-#[derive(Default, Clone, Copy, PartialEq)]
+#[derive(Default, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(in crate::ui) enum Scope {
     #[default]
     Library,
@@ -18,7 +18,7 @@ enum Patch {
     All,
 }
 
-#[derive(Default, Clone, Copy, PartialEq)]
+#[derive(Default, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 enum Evidence {
     #[default]
     Logs,
@@ -48,7 +48,7 @@ pub(super) fn date(d: u32) -> String {
     format!("{:04}-{:02}-{:02}", d / 10000, d / 100 % 100, d % 100)
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Query {
     pub scope: Scope,
     pub period: Period,
@@ -291,7 +291,11 @@ impl Query {
             }
             You => self.you.as_deref().unwrap_or("You").into(),
             Opponent => self.opponent.as_deref().unwrap_or("Opponent").into(),
-            Score => self.result.map_or("All results", |i| SCORES[i]).into(),
+            Score => self
+                .result
+                .and_then(|i| SCORES.get(i).copied())
+                .unwrap_or("All results")
+                .into(),
             Source => SOURCES
                 .iter()
                 .find(|r| r.0 == self.evidence)
@@ -394,6 +398,55 @@ impl Query {
             self.opponent.as_deref().unwrap_or("any")
         );
         eligible
+    }
+}
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct DrillScope {
+    players: [String; 2],
+    version: i64,
+    scope: Scope,
+    result: Option<usize>,
+    evidence: Evidence,
+}
+
+impl DrillScope {
+    pub(super) fn new(q: &Query, s: &Slot) -> Option<Self> {
+        (known(s) && s.version > 0).then(|| Self {
+            players: pair(s).map(str::to_owned),
+            version: s.version,
+            scope: q.scope,
+            result: q.result,
+            evidence: q.evidence,
+        })
+    }
+
+    pub(super) fn query(&self) -> Query {
+        Query {
+            scope: self.scope,
+            period: Period::All,
+            patch: Patch::Version(self.version),
+            result: self.result,
+            evidence: self.evidence,
+            you: Some(self.players[0].clone()),
+            opponent: Some(self.players[1].clone()),
+        }
+    }
+
+    pub(super) fn label(&self) -> String {
+        let q = self.query();
+        let [mine, theirs] = &self.players;
+        let mut label = format!("{mine} vs {theirs}    v{}", self.version);
+        if matches!(self.scope, Scope::Checked | Scope::Pinned) {
+            label.push_str(&format!("    {}", q.label(Set)));
+        }
+        if self.evidence != Evidence::Logs {
+            label.push_str(&format!("    {}", q.label(Source)));
+        }
+        if self.result.is_some() {
+            label.push_str(&format!("    {}", q.label(Score)));
+        }
+        label
     }
 }
 

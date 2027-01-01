@@ -111,7 +111,11 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         }
         WM_PAINT => {
             access::begin(hwnd);
-            a.hits = Canvas::paint(hwnd, a.hover, |c| view::paint(a, c));
+            let mut buffer = a.video_surface.take();
+            a.hits = Canvas::paint(hwnd, a.hover, &mut buffer, |c| view::paint(a, c));
+            if a.player.playing() {
+                a.video_surface = buffer;
+            }
             access::paint(hwnd, a);
             unsafe {
                 InvalidateRect(a.editor, std::ptr::null(), 1);
@@ -157,6 +161,22 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
             return None;
+        }
+        WM_ENTERSIZEMOVE => {
+            a.resume_on_resize = a.player.playing();
+            if a.resume_on_resize {
+                a.player.toggle();
+            }
+            return Some(0);
+        }
+        WM_EXITSIZEMOVE => {
+            if std::mem::take(&mut a.resume_on_resize)
+                && !a.player.playing()
+                && unsafe { IsIconic(hwnd) } == 0
+            {
+                a.player.toggle();
+            }
+            None
         }
         WM_SIZE => {
             if wp == SIZE_MINIMIZED as usize && a.player.playing() {
@@ -224,25 +244,6 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         }
         WM_TIMER if wp == 2 => {
             a.portraits.poll(hwnd, &mut a.status);
-            return Some(0);
-        }
-        WM_TIMER if wp == 5 => {
-            if !a.player.visible() {
-                unsafe { KillTimer(hwnd, 5) };
-                return Some(0);
-            }
-            if !a.player.playing() && !a.player.loading() {
-                return Some(0);
-            }
-            let linked = a.cursor_frame().is_some();
-            a.tick_player();
-            a.sync_cursor();
-            if linked != a.cursor_frame().is_some() {
-                view::editor(a, hwnd);
-            }
-            unsafe {
-                InvalidateRect(hwnd, std::ptr::null(), 0);
-            }
             return Some(0);
         }
         WM_TIMER if wp == 4 => {
@@ -344,7 +345,7 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
                 }
             }
             a.hover = point;
-            if old == new && a.tab != Section::FrameLog && !matches!(new, Some((_, Action::Seek))) {
+            if old == new && !matches!(new, Some((_, Action::Seek))) {
                 return Some(0);
             }
             None

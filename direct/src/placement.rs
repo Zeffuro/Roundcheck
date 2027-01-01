@@ -1,4 +1,4 @@
-use super::move_offscreen;
+use super::desktop_right;
 use std::{
     ptr::null_mut,
     sync::{
@@ -8,12 +8,71 @@ use std::{
     thread::{self, JoinHandle},
 };
 use windows_sys::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, LPARAM, RECT},
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         WindowsAndMessaging::*,
     },
 };
+
+fn position(window: HWND, pid: u32) -> Option<bool> {
+    let mut owner = 0;
+    let mut class = [0; 64];
+    let mut bounds = RECT::default();
+    unsafe {
+        GetWindowThreadProcessId(window, &mut owner);
+        if pid == 0 || owner != pid || GetAncestor(window, GA_ROOT) != window {
+            return None;
+        }
+        let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+        if !class[..len as usize]
+            .iter()
+            .copied()
+            .eq("UnrealWindow".encode_utf16())
+        {
+            return None;
+        }
+        let right = desktop_right();
+        if GetWindowRect(window, &mut bounds) != 0 && bounds.left >= right {
+            return Some(true);
+        }
+        SetWindowPos(
+            window,
+            HWND_BOTTOM,
+            right + 64,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
+        );
+        Some(false)
+    }
+}
+
+pub(super) fn move_offscreen(pid: u32) -> bool {
+    struct Search {
+        pid: u32,
+        found: bool,
+        placed: bool,
+    }
+    unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> i32 {
+        let search = unsafe { &mut *(data as *mut Search) };
+        if let Some(ok) = position(window, search.pid) {
+            search.found = true;
+            search.placed &= ok;
+        }
+        1
+    }
+    let mut search = Search {
+        pid,
+        found: false,
+        placed: true,
+    };
+    unsafe {
+        EnumWindows(Some(visit), std::ptr::addr_of_mut!(search) as isize);
+    }
+    search.found && search.placed
+}
 
 thread_local! { static OWNER: std::cell::Cell<u32> = const {std::cell::Cell::new(0)}; }
 
@@ -50,6 +109,7 @@ impl Guard {
                         WINEVENT_OUTOFCONTEXT,
                     )
                 });
+                move_offscreen(pid);
                 while running.load(Ordering::Acquire) {
                     let mut msg = MSG::default();
                     unsafe {
@@ -95,23 +155,15 @@ unsafe extern "system" fn changed(
     if window.is_null() || object != OBJID_WINDOW || child != 0 {
         return;
     }
-    let mut pid = 0;
-    unsafe {
-        GetWindowThreadProcessId(window, &mut pid);
-    }
-    if pid != 0 && OWNER.get() == pid {
-        move_offscreen(pid);
-    }
+    // A replacement window can be created before the old one leaves the window list.
+    position(window, OWNER.get());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
-    use windows_sys::{
-        Win32::{Foundation::RECT, System::LibraryLoader::GetModuleHandleW},
-        w,
-    };
+    use windows_sys::{Win32::System::LibraryLoader::GetModuleHandleW, w};
     #[test]
     fn corrects_repositioning_of_hidden_owned_window() {
         unsafe {
@@ -140,6 +192,24 @@ mod tests {
             assert!(!w.is_null());
             assert_eq!(IsWindowVisible(w), 0);
             let guard = Guard::watch(std::process::id()).unwrap();
+            let other = CreateWindowExW(
+                0,
+                class.lpszClassName,
+                w!("Replacement"),
+                WS_POPUP,
+                30,
+                30,
+                160,
+                90,
+                null_mut(),
+                null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            assert!(!other.is_null());
+            assert!(position(other, 0).is_none());
+            assert!(position(other, std::process::id() + 1).is_none());
+            let mut other_bounds = RECT::default();
             let start = Instant::now();
             let mut last = Instant::now();
             let mut bounds = RECT::default();
@@ -157,19 +227,23 @@ mod tests {
                     last = Instant::now();
                 }
                 let mut msg = MSG::default();
-                while PeekMessageW(&mut msg, w, 0, 0, PM_REMOVE) != 0 {
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                     DispatchMessageW(&msg);
                 }
                 GetWindowRect(w, &mut bounds);
-                if bounds.left >= crate::desktop_right() {
+                GetWindowRect(other, &mut other_bounds);
+                if bounds.left >= crate::desktop_right() && other_bounds.left >= desktop_right() {
                     break;
                 }
                 thread::sleep(Duration::from_millis(3));
             }
             drop(guard);
             assert_eq!(IsWindowVisible(w), 0);
+            assert_eq!(IsWindowVisible(other), 0);
+            DestroyWindow(other);
             DestroyWindow(w);
             UnregisterClassW(class.lpszClassName, instance);
+            assert!(other_bounds.left >= desktop_right());
             assert!(
                 bounds.left >= crate::desktop_right(),
                 "Hidden window stayed at {}",

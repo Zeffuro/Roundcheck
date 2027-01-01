@@ -38,27 +38,27 @@ fn opening_sample(log: &log::Log, current: usize, positioned: bool) -> usize {
 }
 
 impl App {
-    pub(super) fn auto_video(&mut self, hwnd: HWND) {
+    pub(super) fn auto_video(&mut self) {
         if (!self.review.capture_locked || self.log_path == self.recording_csv)
             && self.player.can_auto_open()
             && self.recording_csv.is_some()
             && self.linked_log().is_some()
-            && let Err(message) = self.open_video(hwnd, true)
+            && let Err(message) = self.open_video(true)
         {
             self.status = message;
         }
     }
 
-    pub(super) fn video(&mut self, hwnd: HWND) -> Outcome<()> {
+    pub(super) fn video(&mut self) -> Outcome<()> {
         if self.player.visible() {
             self.player.hide();
             self.close_player();
             return Ok(());
         }
-        self.open_video(hwnd, false)
+        self.open_video(false)
     }
 
-    fn open_video(&mut self, hwnd: HWND, automatic: bool) -> Outcome<()> {
+    fn open_video(&mut self, automatic: bool) -> Outcome<()> {
         let csv = self
             .recording_csv
             .clone()
@@ -96,9 +96,6 @@ impl App {
         let t = *video_times
             .get(sample)
             .ok_or("No corresponding video frame.")?;
-        if !hwnd.is_null() && unsafe { SetTimer(hwnd, 5, 16, None) } == 0 {
-            return Err("Could not start video timer.".into());
-        }
         self.sample = sample;
         self.video_times = video_times;
         self.player
@@ -111,6 +108,8 @@ impl App {
     pub(super) fn close_player(&mut self) {
         if self.player.visible() {
             self.player.close();
+            self.resume_on_resize = false;
+            self.video_surface = None;
             self.video_times.clear();
             if self.status.starts_with("Video preview") {
                 self.status.clear();

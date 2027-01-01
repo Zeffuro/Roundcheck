@@ -3,8 +3,10 @@ mod evidence;
 mod layout;
 mod query;
 mod report;
+mod session;
 #[cfg(test)]
 mod tests;
+mod tracking;
 
 use super::*;
 pub(super) use analysis::Match;
@@ -13,8 +15,9 @@ pub(super) use query::{Field, Scope};
 use query::{Period, Query};
 use report::{Report, Row};
 use std::collections::{HashMap, HashSet};
+pub(super) use tracking::{Target, Tracking};
 
-#[derive(Default, Clone, Copy, PartialEq)]
+#[derive(Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Topic {
     #[default]
     Conversions,
@@ -126,6 +129,7 @@ impl Topic {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Change {
+    LatestSession,
     Scope(Scope),
     Topic(Topic),
     Choose(Field),
@@ -133,7 +137,7 @@ pub(super) enum Change {
     Clear,
     Focus(usize),
     Open([u8; 32], usize, u32),
-    Drill([u8; 32], usize, u32),
+    Drill(Topic, [u8; 32], usize, u32),
     Next(usize),
     Previous(usize),
     Pin(usize),
@@ -151,6 +155,7 @@ struct Pin {
 
 #[derive(Default)]
 pub(super) struct Panel {
+    session: bool,
     query: Query,
     topic: Topic,
     offset: usize,
@@ -208,12 +213,30 @@ fn pair(s: &Slot) -> [&str; 2] {
 }
 
 impl App {
+    pub(super) fn show_latest_session(&mut self) {
+        self.close_player();
+        self.patterns.picker = None;
+        self.patterns.session = true;
+        self.tab = Section::Patterns;
+    }
+
     pub(super) fn change_pattern(&mut self, hwnd: HWND, change: Change) -> Outcome<()> {
         match change {
-            Change::Open(id, index, frame) | Change::Drill(id, index, frame) => {
+            Change::LatestSession => {
+                self.show_latest_session();
+                return Ok(());
+            }
+            Change::Open(id, index, frame) => {
                 self.open_example(hwnd, id, index, frame)?;
-                if matches!(change, Change::Drill(..)) {
-                    self.save_drill(index)?
+                return Ok(());
+            }
+            Change::Drill(topic, id, index, frame) => {
+                let tracking = self.drill_tracking(Some(topic), id, index, frame);
+                self.open_example(hwnd, id, index, frame)?;
+                self.save_drill(index, tracking)?;
+                if self.patterns.session {
+                    self.close_player();
+                    self.tab = Section::Practice;
                 }
                 return Ok(());
             }
@@ -286,8 +309,16 @@ impl App {
             }
             Change::Clear => self.patterns.query = Query::default(),
             Change::Scope(s) => self.patterns.query.scope = s,
-            Change::Topic(t) => self.patterns.topic = t,
-            Change::Apply(field, i) => field.apply(i, &mut self.patterns, &self.slots),
+            Change::Topic(t) => {
+                self.patterns.session = false;
+                self.patterns.topic = t;
+            }
+            Change::Apply(field, i) => {
+                if matches!(field, Field::Usage | Field::Session | Field::Compare) {
+                    self.patterns.session = false;
+                }
+                field.apply(i, &mut self.patterns, &self.slots);
+            }
         }
         self.patterns.reset_rows();
         Ok(())
@@ -303,7 +334,7 @@ impl App {
                     .is_some_and(|f| f.patterns.capture == Some(id))
             })
             .ok_or("Replay no longer available.")?;
-        if self.tab == Section::Patterns {
+        if self.tab == Section::Patterns && !self.patterns.session {
             let report = Report::build(self);
             self.patterns.focus_example(&report, (slot, index, frame));
         }

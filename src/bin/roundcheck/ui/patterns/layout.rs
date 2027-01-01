@@ -20,9 +20,14 @@ fn controls(a: &App, c: &mut Canvas) {
         (Compare, 126),
     ] {
         let width = (w - 60) * size / 842;
+        let label = match field {
+            Session if p.session => "Latest date".into(),
+            Compare if p.session => "Compare dates".into(),
+            _ => p.query.label(field),
+        };
         c.dropdown(
             [x, 70, width - 3, 29],
-            &p.query.label(field),
+            &label,
             Pattern(Change::Choose(field)),
         );
         x += width;
@@ -33,25 +38,31 @@ fn controls(a: &App, c: &mut Canvas) {
         Pattern(Change::Clear),
         false,
     );
-    let pitch = w / 7;
+    let pitch = w / 8;
+    c.segment(
+        [EDGE, 104, pitch - 3, 30],
+        "Latest session",
+        Pattern(Change::LatestSession),
+        p.session,
+    );
     for (i, t) in [Conversions, Replies, Defense, Spacing, Resources, Rematches]
         .into_iter()
         .enumerate()
     {
         c.segment(
-            [EDGE + i as i32 * pitch, 104, pitch - 3, 30],
+            [EDGE + (i as i32 + 1) * pitch, 104, pitch - 3, 30],
             t.details().0,
             Pattern(Change::Topic(t)),
-            p.topic == t,
+            !p.session && p.topic == t,
         );
     }
-    let label = if p.topic.usage().is_some() {
+    let label = if !p.session && p.topic.usage().is_some() {
         p.topic.details().0
     } else {
         "Usage"
     };
     c.dropdown(
-        [EDGE + pitch * 6, 104, w - pitch * 6, 30],
+        [EDGE + pitch * 7, 104, w - pitch * 7, 30],
         label,
         Pattern(Change::Choose(Usage)),
     );
@@ -71,7 +82,12 @@ fn picker(a: &mut App, c: &mut Canvas, field: Field) {
         false,
     );
     let width = (c.w - EDGE * 2) / 4;
-    let selected = field.selected(p);
+    let selected = match field {
+        Field::Session if p.session => items.get(1).cloned().unwrap_or_default(),
+        Field::Compare if p.session => "No comparison".into(),
+        Field::Usage if p.session => String::new(),
+        _ => field.selected(p),
+    };
     for (k, item) in items
         .iter()
         .enumerate()
@@ -135,7 +151,7 @@ fn coverage(c: &mut Canvas, r: &Report, t: Topic) {
     c.label(EDGE, 179, w, &r.exclusions(t), 13, DIM);
 }
 
-fn empty(c: &mut Canvas, r: &Report, p: &Panel) {
+pub(super) fn empty(c: &mut Canvas, r: &Report, p: &Panel) {
     let w = c.w - EDGE * 2;
     let hint = if r.selected == 0 {
         match p.query.scope {
@@ -148,6 +164,8 @@ fn empty(c: &mut Canvas, r: &Report, p: &Panel) {
         "A verified log is required. Analyze a replay in Library and confirm your side."
     } else if r.unknown_side == r.verified {
         "Confirm your side in Library to include a verified log."
+    } else if p.session {
+        "No verified matches fit these filters on the latest date. Try changing the filters."
     } else if p.topic == Rematches && !r.results.is_empty() {
         "No repeat opponent profiles found. Try a wider set."
     } else {
@@ -485,7 +503,11 @@ fn example(a: &App, c: &mut Canvas, r: &Report, i: usize, y: i32, hover: Option<
         ("Previous", 88, Change::Previous(i)),
         ("Next", 68, Change::Next(i)),
         ("Pin example", 112, Change::Pin(i)),
-        ("Save drill", 106, Change::Drill(hash, index, frame)),
+        (
+            "Save drill",
+            106,
+            Change::Drill(p.topic, hash, index, frame),
+        ),
         ("Copy recipe", 119, Change::Recipe(i)),
         ("Copy for coach", 137, Change::Copy),
     ] {
@@ -505,6 +527,9 @@ pub(in crate::ui) fn paint(a: &mut App, c: &mut Canvas) {
     controls(a, c);
     if let Some(field) = a.patterns.picker {
         return picker(a, c, field);
+    }
+    if a.patterns.session {
+        return session::paint(a, c);
     }
     let r = Report::build(a);
     coverage(c, &r, a.patterns.topic);

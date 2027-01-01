@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT},
+    Foundation::{CloseHandle, HANDLE},
     System::{
         Diagnostics::Debug::WriteProcessMemory,
         Diagnostics::ToolHelp::{
@@ -30,11 +30,7 @@ use windows_sys::Win32::{
             WaitForSingleObject,
         },
     },
-    UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId,
-        HWND_BOTTOM, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-        SWP_NOSIZE, SetWindowPos,
-    },
+    UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN},
 };
 
 const IMAGE: &str = "GGST-Win64-Shipping.exe";
@@ -162,55 +158,7 @@ fn desktop_right() -> i32 {
     unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) }
 }
 
-fn move_offscreen(pid: u32) -> bool {
-    struct Search {
-        pid: u32,
-        window: HWND,
-    }
-    unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> i32 {
-        let search = unsafe { &mut *(data as *mut Search) };
-        let mut owner = 0;
-        unsafe { GetWindowThreadProcessId(window, &mut owner) };
-        if owner != search.pid {
-            return 1;
-        }
-        let mut class = [0; 64];
-        let len = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
-        if class[..len as usize]
-            .iter()
-            .copied()
-            .eq("UnrealWindow".encode_utf16())
-        {
-            search.window = window;
-            return 0;
-        }
-        1
-    }
-    let mut search = Search {
-        pid,
-        window: null_mut(),
-    };
-    unsafe {
-        EnumWindows(Some(visit), std::ptr::addr_of_mut!(search) as isize);
-        let mut bounds = RECT::default();
-        if !search.window.is_null() && GetWindowRect(search.window, &mut bounds) != 0 {
-            let right = desktop_right();
-            if bounds.left >= right {
-                return true;
-            }
-            SetWindowPos(
-                search.window,
-                HWND_BOTTOM,
-                right + 64,
-                0,
-                0,
-                0,
-                SWP_NOACTIVATE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
-            );
-        }
-    }
-    false
-}
+use placement::move_offscreen;
 
 fn main() -> Result<(), String> {
     let mut args = env::args_os().skip(1);

@@ -1,7 +1,7 @@
 use super::*;
 use crate::ui::observations;
 
-fn observed(n: usize) -> log::Log {
+pub(super) fn observed(n: usize) -> log::Log {
     let mut csv = String::from(
         "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p1_y,p1_face,p2_rec,p2_action_id,p2_x,p2_y,p2_face,p1_tension_raw,p1_burst_raw,p2_tension_raw,p2_burst_raw,p1_hp,p2_hp,p1_bbs,p2_bbs",
     );
@@ -38,6 +38,16 @@ fn round_counter_changes_on_ko_before_refill() {
         s.hp = Some([420, 0]);
     }
     let cache = Cache::new(&log);
+    assert_eq!(cache.kos, [4]);
+    assert_eq!(cache.score, None);
+    assert_eq!(
+        crate::ui::review::score_label(&cache, &log, 0),
+        "KO count 1-0   Partial"
+    );
+    assert_eq!(
+        crate::ui::review::score_label(&cache, &log, 1),
+        "KO count 0-1   Partial"
+    );
     assert_eq!(events(&cache), [(4, 0, Kind::Ko)]);
     assert_eq!(cache.rounds.len(), 2);
     assert_eq!(cache.rounds[0].samples, [0, 6]);

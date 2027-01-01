@@ -94,14 +94,32 @@ fn agreed<T: Eq>(mut readings: impl Iterator<Item = (usize, T)>) -> Option<(usiz
     readings.all(|(_, value)| value == first.1).then_some(first)
 }
 
+fn clock(s: &Sample, seat: usize) -> u32 {
+    s.observed.as_ref().map_or(s.frame, |o| o.clocks[seat])
+}
+
+fn same_track(a: &Sample, b: &Sample) -> bool {
+    a.observed.is_some() || a.round == b.round
+}
+
+pub(crate) fn consistent_action(samples: &[Sample], seat: usize, i: usize) -> bool {
+    let s = &samples[i];
+    let at_clock = |v: &&Sample| same_track(s, v) && clock(s, seat) == clock(v, seat);
+    samples[..i]
+        .iter()
+        .rev()
+        .take_while(at_clock)
+        .chain(samples[i + 1..].iter().take_while(at_clock))
+        .all(|v| v.action[seat] == s.action[seat])
+}
+
 fn sampled(samples: &[Sample], seat: usize) -> (Meter, Meter) {
     let mut actions = HashMap::<&str, Vec<u32>>::new();
     let mut buttons = Buttons::default();
     let mut last_action = None;
     let mut start = 0;
-    let clock = |s: &Sample| s.observed.as_ref().map_or(s.frame, |o| o.clocks[seat]);
+    let clock = |s: &Sample| clock(s, seat);
     // Strive advances the round counter on KO while inputs and the last move continue.
-    let same_track = |a: &Sample, b: &Sample| a.observed.is_some() || a.round == b.round;
     for group in samples.chunk_by(|a, b| same_track(a, b) && clock(a) == clock(b)) {
         let sample = &group[0];
         if start > 0 {

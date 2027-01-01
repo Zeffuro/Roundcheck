@@ -1,4 +1,4 @@
-use super::super::{Action, Canvas, DIM, LILAC, LINE, PANEL, TEXT, menu};
+use super::super::{Action, Canvas, DIM, LILAC, LINE, TEXT, menu};
 use super::{App, Change, Limit, Mode, Policy};
 
 impl Limit {
@@ -46,7 +46,7 @@ pub(in crate::ui) fn paint(a: &App, c: &mut Canvas, width: i32) {
     let w = width - 60;
     let auto = &a.auto;
     let mode = auto.policy.mode;
-    c.panel([30, 122, w, 112], PANEL, LINE);
+    c.fill([30, 122, w, 1], LINE);
     c.label(48, 137, 142, "Auto record", -16, TEXT);
     for (i, (m, text)) in [
         (Mode::Off, "Off"),
@@ -68,22 +68,22 @@ pub(in crate::ui) fn paint(a: &App, c: &mut Canvas, width: i32) {
     }
     let (line, hint) = match mode {
         Mode::Off => (
-            "Live mode records the game window. After playing replays new saves offscreen with frame logs.",
-            "Keep the app open while you play. Pending jobs stay in the queue when you quit.",
+            "Live matches captures video as you play. After playing adds frame logs.",
+            "Keep Roundcheck open during play. Pending jobs survive a restart.",
         ),
         Mode::Live => (
-            "Experimental. The HUD detector can miss or split matches and include five seconds of menus.",
-            "Clip links are estimates. Check each link before sharing. No frame logs or subtitles.",
+            "HUD detection may miss or split matches and include a few seconds of menus.",
+            "Check estimated links before sharing. Live clips have no frame logs or subtitles.",
         ),
         Mode::After => (
-            "Direct DLL opens Strive 12 seconds after you quit. Each replay takes about its match length plus startup.",
-            "Stop pauses the queue. Resume after restart with saved settings. Enable copies to survive reused slots.",
+            "Direct DLL reopens Strive 12 seconds after you quit. Each match plays at normal speed.",
+            "Stop pauses the queue. Keep copies to preserve replays when slots are reused.",
         ),
     };
     c.label(48, 172, w - 36, line, 15, TEXT);
     c.label(48, 198, w - 36, hint, 14, DIM);
 
-    c.panel([30, 244, w, 111], PANEL, LINE);
+    c.fill([30, 244, w, 1], LINE);
     if let Some(job) = auto.queue.jobs.front() {
         let paused = auto.paused || mode != Mode::After;
         let heading = if paused { "Paused" } else { job.phase.label() };
@@ -192,13 +192,11 @@ pub(in crate::ui) fn paint(a: &App, c: &mut Canvas, width: i32) {
             TEXT,
         );
         let mb = super::space::minute(o, mode == Mode::Live).div_ceil(1_000_000);
-        let forecast = format!(
-            "Allow about {mb} MB for one minute including temporary files. Longer matches need more space."
-        );
+        let forecast = format!("About {mb} MB per minute including temporary files.");
         c.label(48, 316, w - 36, &forecast, 14, DIM);
     }
 
-    c.panel([30, 365, w, 201], PANEL, LINE);
+    c.fill([30, 365, w, 1], LINE);
     let root = a.storage.output(super::settings::Mode::Record, None).ok();
     let (n, bytes, count) = auto
         .stores
@@ -230,9 +228,9 @@ pub(in crate::ui) fn paint(a: &App, c: &mut Canvas, width: i32) {
     c.button(
         [48, 443, 165, 32],
         if auto.advanced {
-            "Hide retention"
+            "Hide limits"
         } else {
-            "Advanced retention"
+            "Storage limits"
         },
         Action::Auto(Change::Advanced),
         false,

@@ -10,9 +10,13 @@ Roundcheck reads numbered saves in `%LOCALAPPDATA%\GGST\Saved\SaveGames`. The ap
 4. Check matches with Space, Shift-click a range or use **⋯ → Check shown**. Filtering keeps hidden matches checked. Enable **Direct DLL** for multiple matches. **Stop player** leaves unfinished items checked.
 5. Open **Review** to see paired video. Hover over the graph to preview a moment, click an event or drag to scrub. Space plays or pauses the preview. Each recording opens muted. Choose **Unmute** for recorded game audio. Use **0.5x** for slow motion or step through samples with the arrow keys. The two input rows below the graph use zero-based replay frames, which can differ from the game clock. Timing is approximate. Use the **Frame** panel to adjust video alignment one frame at a time. Roundcheck saves the correction for that capture and applies it to exported clips. Reset restores the original timing.
 
-For automatic menu selection use the English menus, default keyboard controls and Saved Replay sorted by Match Date. Keep the game in focus. Direct playback skips those steps and requests an offscreen window. Steam can take focus and the game window can appear briefly during startup. Roundcheck asks its own offscreen replay window to close after each match.
+For automatic menu selection use the English menus, default keyboard controls and Saved Replay sorted by Match Date. Keep the game in focus. Direct playback skips those steps and requests an offscreen window. Steam can take focus and the game window can appear briefly during startup. Strive can update its system saves even in offline playback. Roundcheck asks its own offscreen replay window to close after each match.
+
+Zoom in and open **Frame** to see likely hitstun and blockstun from observed actions. Startup, active windows, gaps and recovery use the current move reference. Treat them as estimates. Conflicting actions and ambiguous variants can leave the timing blank.
 
 ## Trends
+
+Select **Session summary** in Library or **Latest session** in Trends. The newest local replay date sets the session, even if those matches still need logs. The other filters stay in effect. Each topic shows the most frequent group with an eligible example.
 
 Choose the full library, the selected matchup, pinned games or checked games. Pins stay with the match after restarting Roundcheck. Checking a replay adds it to the current batch. Only verified logs with a detected or manually chosen side count. Use **Checked** to isolate a patch or session. Results follow your overrides. A question mark means the result is unknown.
 
@@ -22,6 +26,12 @@ Choose the full library, the selected matchup, pinned games or checked games. Pi
 - **Rematches** compares the first and later results against repeat profiles in the selection. Group numbers can change with the selection. Roundcheck compares profiles in memory and leaves them out of summaries.
 
 Click a row to open the original frame log. **Next** cycles examples. **Copy summary** copies the current table without notes or player identities.
+
+## Practice
+
+**Save drill** records an example and its training setup. For a tracked drill, the baseline covers the example's local date, matchup and patch. Later dates use the same side, evidence and result filters. Checked and pinned sets follow your current selection. Changes to the move reference revision or a baseline side require a new drill.
+
+Use **Review** beside the comparison to inspect a later game. Add a question, target or notes and mark the drill resolved yourself. Examples without a measurable event stay available for manual review.
 
 ## Video
 

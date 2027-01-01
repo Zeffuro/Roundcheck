@@ -23,6 +23,8 @@ Settings checks the latest stable release on GitHub. Keep the Windows ZIP name, 
 
 The previous installation stays in `.roundcheck-previous`. If replacement is interrupted, launch Roundcheck again. If the main executable is missing, run the copy in that backup folder. Keep both folders intact until recovery finishes. If recovery cannot verify every file, extract a fresh ZIP into another folder.
 
+On Windows, `cargo test --locked --bin roundcheck-desktop published_forward_upgrade -- --ignored` checks the updater against two pinned release archives. It starts the upgraded preview on an isolated desktop and verifies the previous files and local data.
+
 ## Data updates
 
 The desktop checks [roster.json](data/roster.json) and [moves.json](data/moves.json) daily. Valid updates take effect on restart. Both files have embedded fallbacks. Append fighters in verified numeric replay ID order. Keep existing rows unchanged. Use `null` for missing mini artwork. Never infer IDs from website order. Changes to native playback require a build.

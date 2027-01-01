@@ -7,6 +7,7 @@ pub(super) struct Watcher {
     _stop: Option<mpsc::Sender<()>>,
     pub external: Option<String>,
     rescan: bool,
+    pub new_session: bool,
 }
 
 impl Watcher {
@@ -66,6 +67,7 @@ impl Watcher {
             _stop: Some(stop),
             external: None,
             rescan: false,
+            new_session: false,
         }
     }
 }
@@ -98,7 +100,9 @@ impl App {
         };
         let (watcher, baseline) = watch::Watcher::start(hwnd, root.clone());
         let rescan = self.watcher.updates.is_some();
+        let new_session = self.watcher.new_session;
         self.watcher = watcher;
+        self.watcher.new_session = new_session;
         self.watcher.rescan = rescan;
         let (tx, rx) = mpsc::channel();
         self.scan = Some(rx);
@@ -136,7 +140,8 @@ impl App {
         self.scan = None;
         match result {
             Ok((mut slots, n, (index, facts))) => {
-                merge(&mut slots, &self.slots);
+                let added = merge(&mut slots, &self.slots);
+                self.watcher.new_session |= self.watcher.rescan && added > 0;
                 self.facts = facts;
                 self.observations = index;
                 let warning = if self.watcher.rescan {
@@ -177,7 +182,7 @@ impl App {
                     self.positioned = positioned;
                 }
                 if self.tab == Section::FrameLog {
-                    self.auto_video(hwnd);
+                    self.auto_video();
                     self.sync_cursor();
                 }
                 self.refilter();
@@ -235,6 +240,7 @@ impl App {
         let warning = self.auto_arrivals(&rows).err();
         let selected = self.slots.get(self.selected);
         let added = merge(&mut rows, &self.slots);
+        self.watcher.new_session |= added > 0;
         let index = rows
             .iter()
             .position(|row| selected.is_some_and(|s| s.id == row.id));

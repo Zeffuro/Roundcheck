@@ -35,6 +35,43 @@ pub fn px(i: i32, d: i32) -> i32 {
     (i * d + 48) / 96
 }
 
+pub(super) struct Surface {
+    pub(super) dc: HDC,
+    bitmap: HBITMAP,
+    size: (i32, i32),
+}
+
+impl Surface {
+    pub(super) fn new(source: HDC, width: i32, height: i32) -> Option<Self> {
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        unsafe {
+            let buffer = Self {
+                dc: CreateCompatibleDC(source),
+                bitmap: CreateCompatibleBitmap(source, width, height),
+                size: (width, height),
+            };
+            if buffer.dc.is_null()
+                || buffer.bitmap.is_null()
+                || SelectObject(buffer.dc, buffer.bitmap).is_null()
+            {
+                return None;
+            }
+            Some(buffer)
+        }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteDC(self.dc);
+            DeleteObject(self.bitmap);
+        }
+    }
+}
+
 pub struct Canvas {
     pub(super) dc: HDC,
     pub w: i32,
@@ -46,15 +83,24 @@ pub struct Canvas {
     fonts: Vec<(i32, bool, HFONT)>,
 }
 impl Canvas {
-    pub fn paint(hwnd: HWND, hover: (i32, i32), f: impl FnOnce(&mut Self)) -> Vec<(Box2, Action)> {
+    pub(super) fn paint(
+        hwnd: HWND,
+        hover: (i32, i32),
+        buffer: &mut Option<Surface>,
+        f: impl FnOnce(&mut Self),
+    ) -> Vec<(Box2, Action)> {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
             let screen = BeginPaint(hwnd, &mut ps);
             let mut r = RECT::default();
             GetClientRect(hwnd, &mut r);
-            let dc = CreateCompatibleDC(screen);
-            let bmp = CreateCompatibleBitmap(screen, r.right, r.bottom);
-            let orig = SelectObject(dc, bmp);
+            if buffer
+                .as_ref()
+                .is_none_or(|b| b.size != (r.right, r.bottom))
+            {
+                *buffer = Surface::new(screen, r.right, r.bottom);
+            }
+            let dc = buffer.as_ref().map_or(screen, |b| b.dc);
             SetBkMode(dc, TRANSPARENT as i32);
             let d = dpi(hwnd);
             let mut c = Self {
@@ -71,10 +117,9 @@ impl Canvas {
             if c.w >= 500 && c.h >= 300 {
                 f(&mut c)
             }
-            BitBlt(screen, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
-            SelectObject(dc, orig);
-            DeleteObject(bmp);
-            DeleteDC(dc);
+            if buffer.is_some() {
+                BitBlt(screen, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
+            }
             for (_, _, font) in c.fonts {
                 DeleteObject(font);
             }
@@ -111,7 +156,7 @@ impl Canvas {
             DeleteDC(dc);
         }
     }
-    fn rect(&self, [x, y, w, h]: Box2) -> RECT {
+    pub(super) fn rect(&self, [x, y, w, h]: Box2) -> RECT {
         RECT {
             left: px(x, self.d),
             top: px(y, self.d),

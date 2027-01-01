@@ -12,7 +12,7 @@ pub(super) struct Row {
     pub follows: usize,
     pub kos: usize,
     pub split: [Slice; 2],
-    pub(super) last_eligible: Option<usize>,
+    pub(super) last_eligible: Option<(usize, usize, u32)>,
 }
 
 #[derive(Default)]
@@ -89,11 +89,11 @@ impl Row {
         }
         self.examples.push(example);
         if let Some(value) = value {
-            if self.last_eligible != Some(example.0) {
+            if self.last_eligible.map(|e| e.0) != Some(example.0) {
                 self.eligible_matches += 1;
                 self.split[period].matches += 1;
-                self.last_eligible = Some(example.0);
             }
+            self.last_eligible = Some(example);
             self.eligible += 1;
             self.split[period].n += 1;
             self.split[period].sum += value;
@@ -203,9 +203,19 @@ impl Report {
         if let Period::Split(d) = q.period {
             r.split = Some(d)
         }
+        let selected = q.select(slots, facts, &mut r);
+        r.aggregate(topic, selected)
+    }
+
+    pub(super) fn aggregate<'a>(
+        self,
+        topic: Topic,
+        selected: impl IntoIterator<Item = (usize, &'a Slot, &'a filters::Fact, u32)>,
+    ) -> Self {
+        let mut r = self;
         let mut rows = BTreeMap::<String, Row>::new();
         let mut rivals = HashMap::<u64, usize>::new();
-        for (i, s, f, d) in q.select(slots, facts, &mut r) {
+        for (i, s, f, d) in selected {
             let period = usize::from(r.split.is_some_and(|cut| d >= cut));
             r.games[period] += 1;
             r.versions.insert(s.version);
@@ -368,12 +378,21 @@ impl Report {
 
     pub(super) fn header(&self) -> String {
         format!(
-            "{} matches    {}    {} openings for you    {} against    {} dated sessions",
+            "{} matches    {}    {} openings for you    {} against    {} dates",
             self.results.len(),
             record(&self.results),
             self.opened,
             self.faced,
             self.dates.len()
+        )
+    }
+
+    pub(super) fn session_header(&self) -> String {
+        format!(
+            "{}    Openings    {} for you    {} against    Most common example per topic",
+            record(&self.results).replace('?', " unknown"),
+            self.opened,
+            self.faced
         )
     }
 

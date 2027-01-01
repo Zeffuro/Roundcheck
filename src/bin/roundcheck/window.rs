@@ -98,9 +98,10 @@ pub fn run(preview: bool, tray: bool) -> Result<(), Box<dyn std::error::Error>> 
             ShowWindow(hwnd, SW_SHOW);
         }
 
+        let pacer = super::ui::pacing::Pacer::new();
         let mut msg = MSG::default();
         loop {
-            match GetMessageW(&mut msg, null_mut(), 0, 0) {
+            match pacer.next(hwnd, &mut msg) {
                 -1 => {
                     let error = io::Error::last_os_error();
                     DestroyWindow(hwnd);

@@ -215,7 +215,22 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         } else {
             &a.status
         };
-        c.label(22, y + 7, c.w - 238, status, 13, DIM);
+        let recap = a.tab == Section::Replays && !a.slots.is_empty();
+        let room = if recap { 176 } else { 0 };
+        c.label(22, y + 7, c.w - 238 - room, status, 14, DIM);
+        if recap {
+            let recent = a.watcher.new_session;
+            c.segment(
+                [c.w - 405, y + 2, 166, 32],
+                if recent {
+                    "New session summary"
+                } else {
+                    "Session summary"
+                },
+                Pattern(patterns::Change::LatestSession),
+                recent,
+            );
+        }
         c.label(c.w - 222, y + 7, 166, "Art © ARC SYSTEM WORKS", 12, DIM);
         c.button(
             [c.w - 55, y + 4, 48, 27],
@@ -360,8 +375,8 @@ fn history(a: &App, c: &mut Canvas) {
             32,
             158,
             c.w - 64,
-            "Open a Puddle Farm player history, ggst-api-rs JSON or MessagePack catalogue.",
-            18,
+            "Import a Puddle Farm history, ggst-api-rs JSON or MessagePack catalogue.",
+            16,
             DIM,
         );
         return;

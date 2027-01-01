@@ -179,11 +179,11 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
       "Review     ← → step     Space play     Wheel on the inspector scrolls the list",
       "Esc    Back or cancel    Ctrl N    Note     F5    Rescan saves     F6    Refresh artwork",
       "Inputs show attempts. Moves count observed starts. States include unknowns.",
-      "HP drops can include chip. The nearby move is context, not proof of cause.",
+      "HP drops can include chip damage. A nearby move may be unrelated.",
       "KO totals can be partial. Only a verified result counts in automatic win rates.",
       "Graph     B Burst    W Wall break    S Super    DI Install    HP Drop    KO Knockout",
       "Cyan P1    Coral P2    Yellow ticks mark gaps. Video sync is approximate.",
-      "Zoom estimates    Gold startup, lime active, grey recovery. Blue guard, coral hit.",
+      "Estimates    Gold startup, green active, white gap, grey recovery. Blue guard, coral hit.",
     ].iter().enumerate(){c.label(x,150+36*i as i32,696,line,15,if i<4{TEXT}else{DIM})}
         return;
     }

@@ -1,10 +1,10 @@
 use super::*;
 
-const STAND: &str = "CmnActStand";
-const HIT: &str = "CmnActNokezoriLowLv3";
+pub(super) const STAND: &str = "CmnActStand";
+pub(super) const HIT: &str = "CmnActNokezoriLowLv3";
 const GUARD: &str = "CmnActMidGuardLoop";
 
-fn fixture(rows: &[(u32, u32, u16, u16, &str, &str)]) -> log::Log {
+pub(super) fn fixture(rows: &[(u32, u32, u16, u16, &str, &str)]) -> log::Log {
     use std::fmt::Write;
     let mut csv = String::from(
         "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p1_y,p1_face,p2_rec,p2_action_id,p2_x,p2_y,p2_face,p1_tension_raw,p1_burst_raw,p2_tension_raw,p2_burst_raw,p1_hp,p2_hp,p1_bbs,p2_bbs\n",
@@ -114,7 +114,7 @@ fn summary_distinguishes_unavailable_windows_and_unknown_results() {
     assert!(summary.contains("Ky  5K\t1\t0 of 0\tn.a."));
 }
 
-fn cohort(logs: Vec<log::Log>) -> (Vec<Slot>, filters::Facts) {
+pub(super) fn cohort(logs: Vec<log::Log>) -> (Vec<Slot>, filters::Facts) {
     let mut slots = crate::model::preview().unwrap();
     slots.truncate(logs.len());
     let mut facts = filters::Facts::new();
@@ -133,7 +133,7 @@ fn cohort(logs: Vec<log::Log>) -> (Vec<Slot>, filters::Facts) {
     (slots, facts)
 }
 
-fn opening() -> log::Log {
+pub(super) fn opening() -> log::Log {
     fixture(&[
         (1, 1, 420, 420, "NmlAtk5A", STAND),
         (1, 2, 420, 380, "NmlAtk5A", HIT),

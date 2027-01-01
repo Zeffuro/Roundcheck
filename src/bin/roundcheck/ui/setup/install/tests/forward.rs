@@ -173,3 +173,55 @@ fn forward_upgrade_starts_desktop() {
     assert_eq!(fs::read(extra).unwrap(), b"keep");
     assert!(!root.join(WORK).exists());
 }
+
+#[test]
+#[ignore = "Downloads two pinned public builds and runs the newer preview on an isolated desktop"]
+fn published_forward_upgrade() {
+    fn release(tag: &str, from: &str, expected: &str) -> Package {
+        let metadata = crate::http::download(
+            "api.github.com",
+            &format!("/repos/Zeffuro/Roundcheck/releases/tags/{tag}"),
+            512 << 10,
+        )
+        .unwrap();
+        let asset = select(&metadata, from).unwrap().unwrap();
+        assert_eq!(asset.tag, tag);
+        assert_eq!(asset.digest, format!("sha256:{expected}"));
+        assert!(select(&metadata, &tag[1..]).unwrap().is_none());
+        crate::ui::setup::fetch(&asset).unwrap()
+    }
+    let old = release(
+        "v0.2.0",
+        "0.1.0",
+        "e15a946193deac3f0abf6be8d7cd63b6b2cf5eb962503c0e176c3748e89cc672",
+    );
+    let new = release(
+        "v0.3.0",
+        "0.2.0",
+        "c36ba3d6874ba09f732b45297ae8f5bc537933d7462c99609ce1bdb62f409b4f",
+    );
+    let dir = Fixture::new();
+    let root = &dir.0;
+    for (part, bytes) in PARTS.into_iter().zip(&old) {
+        fs::write(root.join(part), bytes).unwrap();
+    }
+    let data = root.join("local data");
+    fs::create_dir(&data).unwrap();
+    let notes = data.join("notes.txt");
+    write(&notes, b"keep").unwrap();
+    let mut preview = None;
+    replace(&root.join(EXE), &new, |exe| {
+        preview = Some(desktop::Preview::start(&Command::new(exe), &data)?);
+        Ok(())
+    })
+    .unwrap();
+    preview.unwrap().check_and_close();
+    let previous = root.join(PREVIOUS);
+    assert!(backup_owned(&previous).unwrap());
+    for ((part, before), after) in PARTS.into_iter().zip(old).zip(new) {
+        verify_contents(&root.join(part), &after).unwrap();
+        verify_contents(&previous.join(part), &before).unwrap();
+    }
+    assert_eq!(fs::read(notes).unwrap(), b"keep");
+    assert!(!root.join(WORK).exists());
+}

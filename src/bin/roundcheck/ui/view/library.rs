@@ -159,12 +159,24 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
     let x = 330;
     let w = c.w - x - 26;
     let Some(s) = a.slots.get(a.selected) else {
-        c.label(x, 132, w, "Your replay library", -32, TEXT);
+        if a.scan.is_some() {
+            c.label(x, 132, w, "Reading replays…", -24, TEXT);
+            c.label(
+                x,
+                179,
+                w,
+                "Checking saves and matching local frame logs.",
+                16,
+                DIM,
+            );
+            return;
+        }
+        c.label(x, 132, w, "Your replay library", -26, TEXT);
         c.label(
             x,
             187,
             w,
-            "Open a REP###.sav or select a replay to link its whole folder.",
+            "Open a REP save or link its folder to pick up new matches.",
             17,
             DIM,
         );
@@ -172,7 +184,7 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
             x,
             222,
             w,
-            "Leave Roundcheck open while you play. Select a match and press Enter to review.",
+            "Leave Roundcheck open while you play. Press Enter to review.",
             16,
             DIM,
         );
@@ -180,8 +192,8 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
         c.button([x + 162, 285, 140, 42], "Try preview", Preview, false);
         c.button(
             [x + 315, 285, 159, 42],
-            "Setup checks",
-            SettingsPage(3),
+            "Quick start",
+            SettingsPage(4),
             false,
         );
         return;

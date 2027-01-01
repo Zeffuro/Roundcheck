@@ -16,6 +16,8 @@ struct Drill {
     fields: [String; 4],
     examples: Vec<Example>,
     done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tracking: Option<patterns::Tracking>,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -35,6 +37,7 @@ pub(super) enum Change {
     Scroll(i32),
     Attach,
     Open(usize),
+    Later(patterns::Target),
     Copy,
     Recipe,
 }
@@ -174,14 +177,22 @@ impl App {
         })
     }
 
-    pub(super) fn save_drill(&mut self, index: usize) -> Outcome<()> {
+    pub(super) fn save_drill(
+        &mut self,
+        index: usize,
+        tracking: Option<patterns::Tracking>,
+    ) -> Outcome<()> {
         let example = self.example(index)?;
         let setup = recipe(self, index)?;
         let p = &mut self.practice;
         if let Some(error) = &p.error {
             return Err(error.clone());
         }
-        if let Some(i) = p.items.iter().position(|d| d.examples.contains(&example)) {
+        if let Some(i) = p
+            .items
+            .iter()
+            .position(|d| d.examples.contains(&example) && d.tracking == tracking)
+        {
             p.selected = i;
         } else {
             let mut items = p.items.clone();
@@ -192,6 +203,7 @@ impl App {
                     fields: Default::default(),
                     examples: vec![example],
                     done: false,
+                    tracking,
                 },
             );
             persist(&items, self.preview)?;
@@ -200,7 +212,12 @@ impl App {
         }
         p.first = p.selected;
         p.example_offset = 0;
-        self.status = "Saved in Practice. Select the drill to add a question or target.".into();
+        self.status = if p.items[p.selected].tracking.is_some() {
+            "Saved in Practice. Compare later games with this replay date."
+        } else {
+            "Saved in Practice for manual review. No comparable event at this frame."
+        }
+        .into();
         Ok(())
     }
 
@@ -208,7 +225,11 @@ impl App {
         use Change::*;
         let i = self.practice.selected;
         match change {
-            Save => self.save_drill(self.sample)?,
+            Save => {
+                let e = self.example(self.sample)?;
+                let tracking = self.drill_tracking(None, e.capture, e.sample, e.frame);
+                self.save_drill(self.sample, tracking)?;
+            }
             Recipe => {
                 clipboard::write(hwnd, &recipe(self, self.sample)?)?;
                 self.status =
@@ -257,6 +278,22 @@ impl App {
                     Edit(key) => self
                         .search
                         .begin(search::Mode::Drill(key), d.fields[key].clone()),
+                    Later(target) => {
+                        let current = d.tracking.as_ref().and_then(|t| t.compare(self).example);
+                        if current != Some(target) {
+                            return Err(
+                                "The comparison changed. Choose the later example again.".into()
+                            );
+                        }
+                        self.open_capture(
+                            hwnd,
+                            target.slot,
+                            target.capture,
+                            target.index,
+                            target.frame,
+                        )?;
+                        self.review.exchange(target.index, Section::Practice);
+                    }
                     Open(j) => {
                         let e = d.examples.get(j).ok_or("Example unavailable.")?.clone();
                         let slot = self
@@ -286,6 +323,12 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas) {
     let p = &mut a.practice;
     let act = Action::Practice;
     c.label(26, 80, c.w - 260, "Practice", -24, TEXT);
+    c.button(
+        [c.w - 194, 80, 166, 34],
+        "Latest session",
+        Action::Pattern(patterns::Change::LatestSession),
+        false,
+    );
     if let Some(error) = &p.error {
         c.label(28, 150, c.w - 54, error, 16, WARNING);
         return;
@@ -295,7 +338,7 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas) {
             28,
             160,
             c.w - 56,
-            "Save an exchange from Review or Trends to build a training list.",
+            "Save a drill in Trends to compare later matches, or save a moment in Review.",
             18,
             DIM,
         );
@@ -339,23 +382,22 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas) {
             -16,
             TEXT,
         );
+        let state = if d.done { "Resolved" } else { "Ongoing" };
+        let topic = d.tracking.as_ref().map_or("Manual", |t| t.title());
+        let summary = format!("{state}    {topic}");
         c.label(
             31,
             y + 27,
             split - 51,
-            &format!(
-                "{}    {} {}",
-                if d.done { "Resolved" } else { "Ongoing" },
-                d.examples.len(),
-                if d.examples.len() == 1 {
-                    "example"
-                } else {
-                    "examples"
-                }
-            ),
+            &summary,
             14,
             if d.done { DIM } else { LIME },
         );
+        c.commands.push((
+            format!("{summary}    {}", d.setup),
+            act(Change::Select(j)),
+            j == p.selected,
+        ));
         c.hits.push((b, act(Change::Select(j))));
     }
     let Some(d) = p.items.get(p.selected) else {
@@ -363,15 +405,21 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas) {
     };
     let x = split + 22;
     let w = c.w - x - 22;
-    c.label(x, 128, w, "Training setup", -18, LIME);
+    let extra = (c.h - 620).clamp(0, 98);
+    let setup = 123 + extra.min(27);
+    if extra >= 27 {
+        c.label(x, 123, w, "Training setup", -17, LIME);
+    }
     for (j, part) in d.setup.splitn(5, "    ").enumerate() {
         if j == 0 {
             continue;
         }
-        c.label(x, 134 + 21 * j as i32, w, part, 15, TEXT);
+        c.label(x, setup + 20 * (j as i32 - 1), w, part, 15, TEXT);
     }
+    let pitch = 36 + (extra - 27).clamp(0, 24) / 4;
+    let fields = setup + 86;
     for (j, key) in FIELDS.iter().enumerate() {
-        let y = 251 + j as i32 * 42;
+        let y = fields + j as i32 * pitch;
         c.label(x, y + 3, 167, key, -14, DIM);
         c.field(
             [x + 171, y, w - 171, 33],
@@ -384,43 +432,45 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas) {
             act(Change::Edit(j)),
         );
     }
+    let buttons = fields + pitch * 4 + 3;
     c.button(
-        [x, 430, 132, 34],
+        [x, buttons, 132, 34],
         if d.done { "Reopen" } else { "Resolve" },
         act(Change::Resolve),
         false,
     );
     c.button(
-        [x + 139, 430, 148, 34],
+        [x + 139, buttons, 148, 34],
         "Attach current",
         act(Change::Attach),
         false,
     );
     c.button(
-        [x + 294, 430, 146, 34],
+        [x + 294, buttons, 146, 34],
         "Copy drill",
         act(Change::Copy),
         true,
     );
-    let limit = (w / 135).max(1) as usize;
+    let examples = buttons + 43 + (extra - 51).max(0) / 3;
+    let limit = ((w - 226) / 135).max(1) as usize;
     p.example_offset = p.example_offset.min(d.examples.len().saturating_sub(limit));
     c.label(
         x,
-        482,
-        w - 120,
-        &format!("Saved examples    {}", d.examples.len()),
-        -16,
+        examples + 4,
+        115,
+        &format!("Examples    {}", d.examples.len()),
+        -14,
         TEXT,
     );
     if d.examples.len() > limit {
         c.button(
-            [x + w - 108, 476, 50, 30],
+            [x + w - 108, examples, 50, 33],
             "‹",
             act(Change::Scroll(-1)),
             false,
         );
         c.button(
-            [x + w - 52, 476, 50, 30],
+            [x + w - 52, examples, 50, 33],
             "›",
             act(Change::Scroll(1)),
             false,
@@ -441,8 +491,8 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas) {
             .map_or("Offline", |s| s.name.trim_end_matches(".sav"));
         c.button(
             [
-                x + 135 * (d.examples.len() - 1 - j - p.example_offset) as i32,
-                515,
+                x + 116 + 135 * (d.examples.len() - 1 - j - p.example_offset) as i32,
+                examples,
                 130,
                 33,
             ],
@@ -450,5 +500,77 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas) {
             act(Change::Open(j)),
             false,
         );
+    }
+    comparison(a, c, x, examples + 45 + (extra - 51).max(0) / 3, w);
+}
+
+fn comparison(a: &App, c: &mut Canvas, x: i32, y: i32, w: i32) {
+    c.fill([x, y, w, 1], LINE);
+    let d = &a.practice.items[a.practice.selected];
+    let Some(t) = &d.tracking else {
+        c.label(x, y + 11, w, "Manual review", -16, TEXT);
+        c.label(x, y + 38, w, "No comparable event at this frame.", 15, DIM);
+        c.label(
+            x,
+            y + 63,
+            w,
+            "Save an example from Trends to compare later games.",
+            15,
+            DIM,
+        );
+        return;
+    };
+    let result = t.compare(a);
+    c.label(x, y + 7, w, &result.title, -16, LIME);
+    c.label(x, y + 30, w, &result.scope, 14, DIM);
+    c.label(x, y + 54, w, &result.baseline, -14, TEXT);
+    let width = if let Some(target) = result.example {
+        c.button(
+            [x + w - 160, y + 77, 160, 32],
+            &format!(
+                "Review {}  f{}",
+                a.slots[target.slot].name.trim_end_matches(".sav"),
+                target.frame
+            ),
+            Action::Practice(Change::Later(target)),
+            false,
+        );
+        w - 166
+    } else {
+        w
+    };
+    c.label(x, y + 81, width, &result.later, -14, INFO);
+    c.label(
+        x,
+        y + 110,
+        w,
+        "Only later dates count. Resolve the drill when you meet your target.",
+        13,
+        DIM,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_drills_keep_manual_progress_and_text_cannot_define_a_metric() {
+        let original = serde_json::json!([{
+            "setup":"Ky vs Sol",
+            "fields":["5P?", "Defense", "100% follow-ups", "2026-01-03"],
+            "examples":[],
+            "done":false
+        }]);
+        let mut p = Practice {
+            items: serde_json::from_value(original.clone()).unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&p.items).unwrap(), original);
+        p.edit(true, 2, "Resolved".into()).unwrap();
+        assert!(!p.items[0].done && p.items[0].tracking.is_none());
+        p.error = Some("Read error".into());
+        assert!(p.update(true, |d| d.done = true).is_err());
+        assert!(!p.items[0].done);
     }
 }

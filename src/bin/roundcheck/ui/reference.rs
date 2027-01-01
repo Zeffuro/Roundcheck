@@ -6,6 +6,7 @@ use std::{cell::OnceCell, collections::HashMap};
 
 #[derive(Default)]
 pub(super) struct Reference {
+    pub(super) generation: u64,
     id: Option<usize>,
     sort: Option<(usize, bool)>,
     request: Option<Receiver<Outcome<Book>>>,
@@ -67,6 +68,7 @@ impl Reference {
 
     fn prime_with(&mut self, chars: &[String; 2], mut cached: impl FnMut(usize) -> Option<Book>) {
         self.reset_motions();
+        self.generation += 1;
         self.seats = chars.each_ref().map(|name| roster::id(name));
         for (seat, id) in self.seats.into_iter().enumerate() {
             let Some(id) = id else { continue };
@@ -139,6 +141,7 @@ impl Reference {
     }
 
     fn replace_book(&mut self, id: usize, book: Option<Book>) {
+        self.generation += 1;
         if let Some(book) = book {
             self.books.insert(id, book);
         } else {
@@ -293,19 +296,12 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         DIM,
     );
     let Some(id) = state.id else {
-        c.label(
-            x,
-            193,
-            w,
-            "Choose a character to load their move list.",
-            -19,
-            TEXT,
-        );
+        c.label(x, 193, w, "Choose a fighter", -19, TEXT);
         c.label(
             x,
             234,
             w,
-            "Only the character name is sent to Dustloop. Replays stay local.",
+            "Dustloop receives the character name only.",
             15,
             DIM,
         );
@@ -344,7 +340,14 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         false,
     );
     if let Some(error) = &state.error {
-        c.label(x, 184, w, error, 16, TEXT);
+        c.label(x, 184, w, "Could not load moves", -19, TEXT);
+        c.label(x, 219, w, error, 15, WARNING);
+        c.button(
+            [x, 264, 135, 36],
+            "Try again",
+            Action::Moves(id, true),
+            true,
+        );
         return;
     }
     state.visible = ((c.h - 327) / 38).max(1) as usize;
@@ -362,6 +365,24 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
                 || m.name.to_lowercase().contains(&query)
         })
         .collect();
+    if rows.is_empty() {
+        c.label(x, 185, w, "No matching moves", -19, TEXT);
+        c.label(
+            x,
+            220,
+            w,
+            "Try a shorter name or a numpad command such as 236S.",
+            15,
+            DIM,
+        );
+        c.button(
+            [x, 264, 160, 36],
+            "Edit search",
+            Action::Search(search::Mode::Reference),
+            true,
+        );
+        return;
+    }
     if let Some((i, reverse)) = state.sort {
         rows.sort_by_cached_key(|m| {
             let value = [

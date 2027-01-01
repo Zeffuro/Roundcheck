@@ -10,6 +10,7 @@ impl App {
                 action,
                 Storage(_)
                     | Folder
+                    | Setup(setup::Change::Recommended)
                     | ToggleDirect
                     | Encoder(_)
                     | Height(_)
@@ -83,6 +84,9 @@ impl App {
             Review(change) => return self.review_action(hwnd, change),
             Pattern(change) => {
                 self.change_pattern(hwnd, change)?;
+                if matches!(change, patterns::Change::LatestSession) {
+                    self.watcher.new_session = false;
+                }
                 if self.tab == Section::FrameLog {
                     self.review.exchange(self.sample, Section::Patterns)
                 }
@@ -115,14 +119,14 @@ impl App {
             SettingsPage(page) => {
                 self.tab = Section::Settings;
                 self.settings_page = page;
-                if page == 3 {
+                if matches!(page, 3 | 4) {
                     self.probe();
                 }
             }
             Setup(change) => self.setup_change(hwnd, change)?,
             Auto(change) => self.set_auto(hwnd, change)?,
             Storage(reset) => self.choose_storage(hwnd, reset)?,
-            Video => self.video(hwnd)?,
+            Video => self.video()?,
             PreviewAudio => self.player.toggle_audio(),
             TogglePlay => {
                 if !self.player.playing()
@@ -181,7 +185,12 @@ impl App {
                     self.settings_page = 3;
                     self.probe();
                 }
-                self.tab = i;
+                if i == Section::Patterns && self.watcher.new_session {
+                    self.show_latest_session();
+                    self.watcher.new_session = false;
+                } else {
+                    self.tab = i;
+                }
             }
             UsageSource(source) => self.choose_usage(source),
             LogJump(index) => self.jump_log(index)?,
@@ -411,7 +420,7 @@ impl App {
                 && !self.player.visible()
                 && self.recording_csv.is_some()
             {
-                self.auto_video(hwnd);
+                self.auto_video();
             }
             if let Some(log) = &self.log {
                 self.review.follow(log, self.sample);

@@ -209,6 +209,16 @@ pub(super) struct Options {
 }
 
 impl Options {
+    fn recommended_video(self) -> Self {
+        Self {
+            height: Height::P1080,
+            fps: Fps::F60,
+            quality: Quality::High,
+            encoder: Encoder::Auto,
+            ..self
+        }
+    }
+
     pub fn size(self, frames: u64) -> String {
         use Encoder::*;
         let rates = self
@@ -303,6 +313,7 @@ impl App {
                     self.settings_page = 1;
                 }
             }
+            Action::Setup(setup::Change::Recommended) => options = options.recommended_video(),
             Action::ToggleMask => options.mask_hud = !options.mask_hud,
             Action::ToggleDirect => options.direct = !options.direct,
             Action::Encoder(encoder) => options.encoder = encoder,
@@ -368,6 +379,32 @@ mod tests {
         assert_eq!(o.size(3600), "    About 166 MB");
         o.mode = Mode::Normal;
         assert!(o.flags().is_empty());
+    }
+    #[test]
+    fn recommended_video_keeps_opt_ins_and_mode() {
+        let options = Options {
+            mode: Mode::Fast,
+            game_audio: true,
+            mask_hud: true,
+            direct: false,
+            encoder: Encoder::IntelH264,
+            height: Height::P480,
+            fps: Fps::F30,
+            quality: Quality::Compact,
+            ..Default::default()
+        };
+        let updated = options.recommended_video();
+        assert_eq!(
+            updated,
+            Options {
+                height: Height::P1080,
+                quality: Quality::High,
+                fps: Fps::F60,
+                encoder: Encoder::Auto,
+                ..options
+            }
+        );
+        assert_eq!(updated.recommended_video(), updated);
     }
     #[test]
     fn playback_options_round_trip_and_fail_closed() {

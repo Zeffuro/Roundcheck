@@ -6,12 +6,20 @@ fn clock(s: &Sample) -> Option<u32> {
     (a == b).then_some(a)
 }
 
-fn adjacent(a: &Sample, b: &Sample) -> bool {
+pub(super) fn adjacent(a: &Sample, b: &Sample) -> bool {
     matches!(b.frame.checked_sub(a.frame), Some(0 | 1))
         && match (clock(a), clock(b)) {
             (Some(x), Some(y)) => matches!(y.checked_sub(x), Some(0 | 1)),
             _ => a.observed.is_none() && b.observed.is_none(),
         }
+}
+
+pub(super) fn move_label(id: Option<u8>, name: &str) -> Option<String> {
+    let mut label = log::moves::label(id, name)?;
+    if name == "NmlAtk5CFar_2nd" {
+        label = "Slash follow-up".into();
+    }
+    Some(label)
 }
 
 fn intro(log: &Log) -> Option<usize> {
@@ -208,12 +216,17 @@ fn band(log: &Log, start: usize, end: usize, label: u32) -> Band {
 }
 
 pub(super) fn build(log: &Log) -> Cache {
-    let mut cache = Cache::default();
+    let mut cache = Cache {
+        score: review::score(log),
+        conflicts: review::conflicts(log),
+        kos: review::kos(log),
+        ..Default::default()
+    };
     let samples = &log.samples;
     if let Some(end) = intro(log) {
         cache.shades.push(band(log, 0, end, 0));
     }
-    for i in review::kos(log) {
+    for &i in &cache.kos {
         let Some(hp) = samples[i].hp else { continue };
         let mut end = i;
         while let Some(next) = samples.get(end + 1)
@@ -253,7 +266,7 @@ pub(super) fn build(log: &Log) -> Cache {
             if !reset && prev.is_some_and(|p| p.action[seat] == *action) {
                 continue;
             }
-            let label = log::moves::label(log.characters.map(|c| c[seat]), action);
+            let label = move_label(log.characters.map(|c| c[seat]), action);
             if !reset {
                 let kind = if wall(s, seat) {
                     Some(Kind::Wall)

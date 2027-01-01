@@ -1,4 +1,6 @@
 mod diagnostics;
+mod guide;
+pub(super) use guide::paint as guide;
 mod install;
 use super::*;
 pub(super) use install::recovery::startup;
@@ -142,6 +144,8 @@ fn fetch(asset: &Asset) -> Outcome<Package> {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Change {
     Check,
+    Finish,
+    Recommended,
     Download,
     Install,
     Releases,
@@ -262,6 +266,8 @@ impl App {
     pub(super) fn setup_change(&mut self, hwnd: HWND, change: Change) -> Outcome<()> {
         use Change::*;
         match change {
+            Finish => self.finish_guide()?,
+            Recommended => self.configure(Action::Setup(Recommended))?,
             Check => {
                 self.tab = Section::Settings;
                 if self.settings_page != 3 {

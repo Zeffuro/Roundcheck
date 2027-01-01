@@ -77,7 +77,7 @@ fn summary(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
             "P{}    {}    {}",
             side + 1,
             slot.chars[side],
-            score_label(log, side)
+            score_label(&a.landmarks, log, side)
         ),
         -16,
         TEXT,
@@ -88,8 +88,7 @@ fn summary(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
         320,
         &format!(
             "{} missing frames    {} conflicting inputs",
-            log.missing,
-            log::review::conflicts(log).uncertain
+            log.missing, a.landmarks.conflicts.uncertain
         ),
         14,
         DIM,
@@ -130,7 +129,7 @@ fn summary(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
     }
     if y + 100 < bottom - 65 {
         c.label(x, y + 13, 320, "Round ends", -16, TEXT);
-        for (i, j) in log::review::kos(log).into_iter().take(3).enumerate() {
+        for (i, &j) in a.landmarks.kos.iter().take(3).enumerate() {
             let s = &log.samples[j];
             let win = s.hp.is_some_and(|p| p[side] > 0);
             c.button(
@@ -405,12 +404,12 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
                 }
             })
             .unwrap_or_default();
-        let label = units::label(log, s, seat);
+        let detail = landmarks::meter(a, log, seat, a.sample);
         c.label(
             x,
             y,
             320,
-            &format!("P{}    {input}    {label}", seat + 1),
+            &format!("P{}    {input}    {}", seat + 1, detail.label),
             -16,
             color,
         );
@@ -439,26 +438,33 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
         } else {
             c.label(x, y + 22, 320, &hp, 14, TEXT);
         }
-        let data = a
-            .linked_log()
-            .and_then(|_| a.reference.rows(seat))
-            .and_then(|rows| brief::frame_data(rows, &label));
-        c.label(x, y + 67, 320, &s.action[seat], 13, DIM);
-        if let Some(d) = data {
+        if let Some((phase, tint)) = detail.status(s.frame) {
+            c.label(
+                x,
+                y + 66,
+                320,
+                &format!("{phase}    {}", s.action[seat]),
+                -13,
+                tint,
+            );
+        } else {
+            c.label(x, y + 66, 320, &s.action[seat], 13, DIM);
+        }
+        if let Some(context) = &detail.context {
+            c.label(x, y + 87, 320, context, 14, TEXT);
+        } else if detail.has_reference
+            && let Some(d) = a
+                .reference
+                .rows(seat)
+                .and_then(|rows| brief::frame_data(rows, &detail.label))
+        {
             let d = d
-                .replace("Startup", "Start")
+                .replace("Startup", "Ref. start")
                 .replace("Recovery", "Rec.")
                 .replace("On block", "Block");
             c.label(x, y + 87, 320, &d, 13, WARNING);
         } else {
-            c.label(
-                x,
-                y + 87,
-                320,
-                "No unique reference for this state",
-                13,
-                DIM,
-            );
+            c.label(x, y + 87, 320, "Timing unknown", 13, DIM);
         }
         if pitch >= 135 {
             c.label(

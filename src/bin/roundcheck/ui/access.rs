@@ -305,6 +305,11 @@ fn property(id: usize, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
     let it = t.item(id)?;
     Ok(if property == UIA_NamePropertyId {
         it.title.as_str().into()
+    } else if property == UIA_HelpTextPropertyId {
+        it.action
+            .and_then(menu::help)
+            .map(VARIANT::from)
+            .unwrap_or_default()
     } else if property == UIA_ControlTypePropertyId {
         if it.action.is_some() {
             UIA_ButtonControlTypeId.0.into()
@@ -482,4 +487,42 @@ fn repaint_keeps_identity_but_reused_controls_reject_old_requests() {
     assert!(!tree.update(vec![label], None));
     assert!(tree.focus.is_none());
     assert!(tree.item(last).is_err());
+}
+
+#[test]
+fn provider_reports_help_and_focus_until_navigation_replaces_the_page() -> Result<()> {
+    let button = |x, page, title: &str| Item {
+        id: 0,
+        rect: [x, 0, 120, 40],
+        action: Some(Action::SettingsPage(page)),
+        title: title.into(),
+        selected: false,
+        enabled: true,
+    };
+    let guide = button(120, 4, "Quick start");
+    let focused = Some((guide.rect, guide.action.unwrap()));
+    tree().update(vec![button(0, 3, "Updates"), guide], focused);
+    let root: IRawElementProviderFragment = Root.into();
+    unsafe {
+        let updates = root.Navigate(NavigateDirection_FirstChild)?;
+        let quick = updates.Navigate(NavigateDirection_NextSibling)?;
+        let item: IRawElementProviderSimple = quick.cast()?;
+        let name = item.GetPropertyValue(UIA_NamePropertyId)?;
+        let help = item.GetPropertyValue(UIA_HelpTextPropertyId)?;
+        let focus = item.GetPropertyValue(UIA_HasKeyboardFocusPropertyId)?;
+        assert_eq!(
+            windows::core::BSTR::try_from(&name)?.to_string(),
+            "Quick start"
+        );
+        assert!(
+            windows::core::BSTR::try_from(&help)?
+                .to_string()
+                .contains("replay folder")
+        );
+        assert!(bool::try_from(&focus)?);
+        assert!(quick.Navigate(NavigateDirection_NextSibling).is_err());
+        tree().update(Vec::new(), None);
+        assert!(item.GetPropertyValue(UIA_HelpTextPropertyId).is_err());
+    }
+    Ok(())
 }

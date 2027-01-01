@@ -298,12 +298,12 @@ impl App {
         Ok(())
     }
 }
-pub(super) fn score_label(log: &log::Log, seat: usize) -> String {
-    if let Some(s) = log::review::score(log) {
+pub(super) fn score_label(cache: &landmarks::Cache, log: &log::Log, seat: usize) -> String {
+    if let Some(s) = cache.score {
         return format!("Verified   {}-{}", s[seat], s[1 - seat]);
     }
     let mut wins = [0, 0];
-    for i in log::review::kos(log) {
+    for &i in &cache.kos {
         if let Some([a, b]) = log.samples[i].hp {
             if a > 0 && b == 0 {
                 wins[0] += 1
@@ -322,15 +322,21 @@ pub(super) fn highlights(a: &App, c: &mut Canvas, x: i32, w: i32) {
     let Some(log) = a.linked_log() else { return };
     let side = a.slots[a.selected].review.side;
     c.label(x, 218, w - 217, "Largest HP losses", -18, TEXT);
-    c.label(x + w - 208, 220, 208, &score_label(log, side), -15, WARNING);
+    c.label(
+        x + w - 208,
+        220,
+        208,
+        &score_label(&a.landmarks, log, side),
+        -15,
+        WARNING,
+    );
     c.label(
         x,
         245,
         w,
         &format!(
             "{} missing frames    {} conflicting inputs",
-            log.missing,
-            log::review::conflicts(log).uncertain
+            log.missing, a.landmarks.conflicts.uncertain
         ),
         14,
         DIM,

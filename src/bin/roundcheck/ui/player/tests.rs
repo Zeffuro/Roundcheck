@@ -149,6 +149,64 @@ fn failed_intermediate_seek_does_not_cancel_the_final_one() {
 }
 
 #[test]
+fn playback_deadlines_follow_the_media_clock_without_rounding_drift() {
+    let (mut player, tx) = scheduled();
+    let start = Instant::now();
+    for frame in 0..=120 {
+        tx.send(Ok(Some(vec![frame]))).unwrap();
+    }
+    player.tick_at(start);
+    assert_eq!(player.delay(start), None);
+    for (pass, rate) in [(0, 60), (1, 30)] {
+        let epoch = start + Duration::from_secs(pass);
+        if pass == 0 {
+            player.toggle();
+        } else {
+            player.toggle_speed();
+        }
+        assert_eq!(player.delay(epoch), Some(Duration::ZERO));
+        player.tick_at(epoch);
+        for n in 1u64..=60 {
+            let due = epoch + Duration::from_nanos((n * 1_000_000_000).div_ceil(rate));
+            let before = due - Duration::from_nanos(1);
+            assert_eq!(player.delay(before), Some(Duration::from_nanos(1)));
+            assert_eq!(player.delay(due), Some(Duration::ZERO));
+            assert_eq!(player.tick_at(due), Some((pass * 60 + n) as f64 / 60.));
+        }
+    }
+    player.toggle();
+    assert_eq!(player.delay(start + Duration::from_secs(3)), None);
+}
+
+#[test]
+fn waiting_for_pixels_does_not_spin_or_repaint_the_same_frame() {
+    let (mut player, tx) = scheduled();
+    let opening = player.presentation();
+    player.tick();
+    assert!(opening == player.presentation());
+    assert!(
+        player
+            .delay(player.poll_after.unwrap() - Duration::from_millis(1))
+            .unwrap()
+            > Duration::ZERO
+    );
+    tx.send(Ok(Some(vec![0]))).unwrap();
+    player.tick();
+    assert!(opening != player.presentation());
+    assert_eq!(player.delay(Instant::now()), None);
+    player.toggle();
+    player.tick();
+    let ready = player.presentation();
+    let due = player.clock.unwrap().0 + Duration::from_millis(18);
+    player.tick_at(due);
+    assert!(ready == player.presentation());
+    tx.send(Ok(None)).unwrap();
+    player.tick_at(due);
+    assert!(ready != player.presentation());
+    assert_eq!(player.delay(due), None);
+}
+
+#[test]
 fn speed_changes_preserve_position_and_return_media_time() {
     let (mut player, tx) = scheduled();
     for frame in 0..=6 {

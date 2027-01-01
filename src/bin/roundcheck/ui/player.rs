@@ -38,6 +38,7 @@ pub(super) struct Player {
     clock: Option<(Instant, u64)>,
     waiting: Option<Instant>,
     next_start: Option<Instant>,
+    poll_after: Option<Instant>,
     pending: Option<(u64, Instant)>,
     error: Option<&'static str>,
 }
@@ -189,8 +190,42 @@ impl Player {
         self.cached(self.position).map(|p| p.as_slice())
     }
 
+    pub(super) fn presentation(&self) -> impl PartialEq + use<> {
+        (
+            self.position,
+            self.playing,
+            self.loading(),
+            self.audio_status(),
+            self.error,
+        )
+    }
+
+    fn rate(&self) -> u64 {
+        if self.half_speed { 30 } else { 60 }
+    }
+
+    pub(super) fn delay(&self, now: Instant) -> Option<Duration> {
+        if !self.playing && !self.loading() {
+            return None;
+        }
+        let mut delay = Duration::ZERO;
+        if let Some((start, frame)) = self.clock {
+            let ticks = self.position.saturating_sub(frame) + 1;
+            let deadline = Duration::from_nanos((ticks * 1_000_000_000).div_ceil(self.rate()));
+            delay = deadline.saturating_sub(now.duration_since(start));
+        }
+        if let Some(after) = self.poll_after {
+            delay = delay.max(after.saturating_duration_since(now));
+        }
+        Some(delay)
+    }
+
     pub(super) fn tick(&mut self) -> Option<f64> {
-        self.tick_at(Instant::now())
+        let now = Instant::now();
+        let result = self.tick_at(now);
+        self.poll_after =
+            (self.loading() || self.waiting.is_some()).then(|| now + Duration::from_millis(5));
+        result
     }
 
     fn tick_at(&mut self, now: Instant) -> Option<f64> {
@@ -251,9 +286,12 @@ impl Player {
             self.worker = Some(worker);
             self.waiting = None;
         }
-        let fps = if self.half_speed { 30.0 } else { 60.0 };
         let target = match self.clock {
-            Some((start, frame)) => frame + (now.duration_since(start).as_secs_f64() * fps) as u64,
+            Some((start, frame)) => {
+                frame
+                    + (now.duration_since(start).as_nanos() * u128::from(self.rate())
+                        / 1_000_000_000) as u64
+            }
             None => self.position,
         };
         let previous = self.position;

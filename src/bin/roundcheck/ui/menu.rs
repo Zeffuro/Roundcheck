@@ -291,7 +291,50 @@ pub(super) fn tip(c: &mut Canvas) {
     let Some(&(b, action)) = c.hits.iter().rev().find(|(b, _)| inside(*b, c.hover)) else {
         return;
     };
-    let text = match action {
+    let Some(text) = help(action) else {
+        return;
+    };
+    let width = (c.w - 20).min(510);
+    let x = b[0].min(c.w - width - 10);
+    let y = if b[1] > 114 {
+        b[1] - 40
+    } else {
+        b[1] + b[3] + 5
+    };
+    c.fill([x, y, width, 34], RAISED);
+    c.fill([x, y, 2, 34], INFO);
+    c.center([x + 6, y, width - 12, 34], text, 14, TEXT);
+}
+
+pub(super) fn help(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Setup(setup::Change::Recommended) => {
+            "Sets 1080p, 60 fps, High and Auto. Recording stays optional."
+        }
+        Setup(setup::Change::Finish) => "Return to your matches. Quick start stays in Settings.",
+        Setup(setup::Change::Check) => "Check GitHub for a newer stable Windows version.",
+        SettingsPage(3) => "Check Steam support, video tools, disk space and updates.",
+        SettingsPage(4) => "Link your replay folder and choose a video preset.",
+        Pattern(patterns::Change::LatestSession) => {
+            "Review the most recent session and save examples for practice."
+        }
+        History => "Import match results. History contains no inputs or frame data.",
+        LoadMatchup => "Fetch both move lists from Dustloop by character name.",
+        Side(_) => "Set your side for this replay. Trends uses this choice.",
+        Folder => "Select a numbered REP save to watch its whole folder.",
+        TogglePlay => "Play or pause at the current frame. Space also works.",
+        Speed => "Switch between normal playback and half speed.",
+        Auto(automatic::Change::Advanced) => {
+            "Set storage limits for automatic recordings and replay copies."
+        }
+        Auto(automatic::Change::Skip) => "Remove one pending job. Its files stay in place.",
+        Auto(automatic::Change::Keep) => "Protect this match from automatic cleanup.",
+        Auto(automatic::Change::Mode(automatic::Mode::After)) => {
+            "After closing Strive, replay new matches to record frame logs."
+        }
+        Auto(automatic::Change::Mode(automatic::Mode::Live)) => {
+            "Record the Strive window during matches. Menu frames may appear."
+        }
         Menu(Kind::Encoder) => settings_view::ENCODER_HINT,
         Review(review::Change::Expand(_)) => "Show or hide the games in this set.",
         Review(review::Change::Exchange(_)) => "HP loss can include chip damage and self-damage.",
@@ -317,21 +360,15 @@ pub(super) fn tip(c: &mut Canvas) {
         Menu(Kind::State) => "Live clips count as video. They do not create a frame log.",
         Menu(Kind::Limit(_)) => "Oldest automatic files first. Protected matches stay.",
         ToggleMask => "Covers names and health bars in the top 22% of the video.",
-        ToggleDirect => "Start a separate offline Strive session. Close Strive first.",
+        ToggleDirect => {
+            "Close Strive first. Offline playback can briefly show the window and update system saves."
+        }
         ToggleAudio => "Capture Strive audio only. Your microphone stays out.",
         Menu(Kind::Library) => "Refresh, select matches, open a replay or link a folder.",
         Menu(Kind::Files) => "Export data, open a frame log or find the recording.",
         Menu(Kind::Score) => "Auto uses a verified score. Unset hides the result.",
         Menu(Kind::Patch) => "Filter by the battle version stored in each replay.",
         Check(_) => "Space toggles the selected replay. Shift-click selects a range.",
-        _ => return,
-    };
-    let x = b[0].min(c.w - 435);
-    let y = if b[1] > 114 {
-        b[1] - 38
-    } else {
-        b[1] + b[3] + 5
-    };
-    c.panel([x, y, 420, 32], 0x293644, DIM);
-    c.center([x + 5, y, 410, 32], text, 13, TEXT);
+        _ => return None,
+    })
 }

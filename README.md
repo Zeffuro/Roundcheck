@@ -8,8 +8,8 @@ A lightweight replay manager for Guilty Gear Strive on Windows.
 
 - **Library** picks up new saves while you play. Use ↑ and ↓ to select, Space to check, Shift-click for a range and Enter to review. Select a set score in Rematches to expand it. Pin matches to compare them in Trends.
 - **Review** keeps video, health, inputs and notes on one timeline. Select a loss or move, zoom in and set a loop. Choose **Unmute** to hear recorded audio at normal or half speed.
-- **Trends** compares openings, defense, spacing, meter and move usage. Narrow results by patch, date or matchup and open the examples behind a rate.
-- **Practice** keeps drills, questions, targets and examples on this PC.
+- **Trends** opens a session summary when new replays arrive. Review an example of a common opening, a hit you took or a meter decision, then save it as a drill.
+- **Practice** compares tracked drills with later games in the same matchup and patch. Your notes and targets stay on this PC.
 
 Press **Ctrl+K** to find a replay, move or frame. **F1** explains the shortcuts and evidence. **F10** opens the command menu.
 
@@ -22,14 +22,14 @@ Press **Ctrl+K** to find a replay, move or frame. **F1** explains the shortcuts 
 | **Move usage** | **Recording settings** |
 | ![Most used moves for Ky and Bridget with counts and percentages](.github/screenshots/usage.png) | ![High quality recording at 1080p and 60 fps with game audio](.github/screenshots/recording.png) |
 
-| **Trends** | **Practice** |
-| ![Openings and follow-ups for Ky](.github/screenshots/trends.png) | ![Training setup with a saved example](.github/screenshots/practice.png) |
+| **Latest session** | **Practice** |
+| ![Ky session summary with links to examples](.github/screenshots/trends.png) | ![Training setup with follow-ups compared across replay dates](.github/screenshots/practice.png) |
 
 </details>
 
 ## Getting started
 
-For a new install, open **Settings → Updates** to check playback support, video tools and disk space. Choose **Check for updates** to check the app. Startup checks are optional. Review the download before choosing **Install and restart**.
+**Quick start** checks your replay folder, playback support and recording tools. Reopen it from **Settings**. Choose **Check for updates** for new versions. Startup checks are optional.
 
 Pick a replay. Roundcheck uses the local Steam save folder and replay index to find your side. Click either character to set it manually. You can already review inputs and add notes. For moves, damage and meter, close Strive, enable **Direct DLL** in Settings and click **Play via DLL**. Use **Reuse log** next time.
 

@@ -42,6 +42,7 @@ mod inspector;
 mod landmarks;
 mod menu;
 mod observations;
+pub(super) mod pacing;
 mod patterns;
 mod playback;
 mod player;
@@ -168,6 +169,8 @@ struct App {
     landmarks: landmarks::Cache,
     watcher: watch::Watcher,
     player: player::Player,
+    video_surface: Option<Surface>,
+    resume_on_resize: bool,
     video_times: Vec<f64>,
     storage: storage::Storage,
     filters: filters::Filters,
@@ -268,6 +271,8 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         landmarks: Default::default(),
         watcher: Default::default(),
         player: Default::default(),
+        video_surface: None,
+        resume_on_resize: false,
         video_times: Vec::new(),
         storage: storage::Storage::load(),
         filters: Default::default(),
@@ -326,11 +331,17 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
             Err(e) => a.status = e,
         }
     } else {
+        let guide = setup::Setup::first_launch();
         a.setup.init();
         a.practice = practice::Practice::load();
         a.auto = automatic::Automatic::load(&a.storage);
         a.root = local().ok().map(|p| p.join("GGST/Saved/SaveGames"));
         a.refresh(hwnd);
+        if guide {
+            a.tab = Section::Settings;
+            a.settings_page = 4;
+            a.probe();
+        }
     }
     if let Some(path) = std::env::args_os().skip_while(|v| v != "--log").nth(1) {
         a.on_start = Some(path.into());
