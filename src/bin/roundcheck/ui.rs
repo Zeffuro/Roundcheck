@@ -69,6 +69,7 @@ mod view;
 
 use super::{library, log, model::*};
 use draw::*;
+pub(super) const MIN_CLIENT: (i32, i32) = (940, 620);
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -132,6 +133,7 @@ enum Action {
     Link(settings::Link),
     RefreshIcons,
     Tab(Section),
+    ReturnTo(Section),
     SortReference(usize),
     UsageSource(usage::Source),
     LogJump(u32),
@@ -219,12 +221,13 @@ struct App {
     drafts: std::collections::HashMap<String, (u32, Vec<u16>)>,
     note_frame: Option<u32>,
     font: HFONT,
+    font_dpi: i32,
     brush: HBRUSH,
 }
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 
 pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
-    let (editor, font, brush) = unsafe {
+    let (editor, brush) = unsafe {
         let edit = CreateWindowExW(
             0,
             w!("EDIT"),
@@ -242,25 +245,8 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         if edit.is_null() {
             return Err(std::io::Error::last_os_error());
         }
-        let font = CreateFontW(
-            -px(16, dpi(hwnd)),
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            5,
-            0,
-            w!("Segoe UI"),
-        );
-        SendMessageW(edit, WM_SETFONT, font as usize, 0);
         SendMessageW(edit, 0xc5, 600, 0);
-        (edit, font, CreateSolidBrush(color(BG)))
+        (edit, CreateSolidBrush(color(BG)))
     };
     let mut a = App {
         clip: Default::default(),
@@ -320,9 +306,11 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         editor,
         drafts: Default::default(),
         note_frame: None,
-        font,
+        font: null_mut(),
+        font_dpi: 0,
         brush,
     };
+    a.resize_editor(dpi(hwnd));
     if preview {
         match super::model::preview() {
             Ok(slots) => {
@@ -375,6 +363,24 @@ impl App {
                 self.drafts.remove(&slot.id);
             }
         }
+    }
+
+    fn resize_editor(&mut self, scale: i32) {
+        if self.font_dpi == scale {
+            return;
+        }
+        let font = ui_font(16, scale, false);
+        if font.is_null() {
+            return;
+        }
+        unsafe {
+            SendMessageW(self.editor, WM_SETFONT, font as usize, 1);
+            if !self.font.is_null() {
+                DeleteObject(self.font);
+            }
+        }
+        self.font = font;
+        self.font_dpi = scale;
     }
 
     fn select(&mut self, i: usize) {

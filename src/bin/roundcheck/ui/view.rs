@@ -25,7 +25,7 @@ const TABS: [(Section, &str); 5] = [
     (Section::Practice, "Practice"),
     (Section::Settings, "Settings"),
 ];
-fn parent(s: Section) -> Section {
+pub(super) fn parent(s: Section) -> Section {
     match s {
         Section::History => Section::Replays,
         Section::Moves | Section::Usage | Section::Feedback => Section::FrameLog,

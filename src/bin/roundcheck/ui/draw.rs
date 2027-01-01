@@ -28,8 +28,61 @@ pub fn color(rgb: u32) -> u32 {
 pub fn inside([x, y, w, h]: Box2, (mx, my): (i32, i32)) -> bool {
     mx >= x && mx < x + w && my >= y && my < y + h
 }
+fn fit_scale(scale: i32, width: i32, height: i32) -> i32 {
+    let (w, h) = super::MIN_CLIENT;
+    if width <= 0 || height <= 0 {
+        return scale;
+    }
+    scale.min(width * 96 / w).min(height * 96 / h).max(72)
+}
+
 pub fn dpi(hwnd: HWND) -> i32 {
-    unsafe { GetDpiForWindow(hwnd).max(96) as i32 }
+    let mut r = RECT::default();
+    unsafe {
+        GetClientRect(hwnd, &mut r);
+        fit_scale(GetDpiForWindow(hwnd).max(96) as i32, r.right, r.bottom)
+    }
+}
+
+pub(super) fn ui_font(size: i32, scale: i32, bold: bool) -> HFONT {
+    unsafe {
+        CreateFontW(
+            -px(size, scale),
+            0,
+            0,
+            0,
+            if bold { 650 } else { 400 },
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            w!("Segoe UI"),
+        )
+    }
+}
+
+#[test]
+fn scaled_layout_fits_short_high_dpi_work_areas() {
+    for (width, height, scale) in [
+        (1340, 645, 144),
+        (1536, 793, 168),
+        (1894, 959, 192),
+        (916, 557, 120),
+        (940, 620, 96),
+    ] {
+        let d = fit_scale(scale, width, height);
+        assert!(
+            d <= scale
+                && width * 96 / d >= super::MIN_CLIENT.0
+                && height * 96 / d >= super::MIN_CLIENT.1
+        );
+    }
+    assert_eq!(fit_scale(144, 1800, 1200), 144);
+    assert_eq!(fit_scale(192, 0, 0), 192);
 }
 pub fn px(i: i32, d: i32) -> i32 {
     (i * d + 48) / 96
@@ -197,22 +250,7 @@ impl Canvas {
             {
                 *font
             } else {
-                let font = CreateFontW(
-                    -px(size, self.d),
-                    0,
-                    0,
-                    0,
-                    if bold { 650 } else { 400 },
-                    0,
-                    0,
-                    0,
-                    1,
-                    0,
-                    0,
-                    5,
-                    0,
-                    w!("Segoe UI"),
-                );
+                let font = ui_font(size, self.d, bold);
                 self.fonts.push((size, bold, font));
                 font
             };

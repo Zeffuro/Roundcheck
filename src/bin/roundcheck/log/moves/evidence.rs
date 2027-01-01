@@ -1,3 +1,5 @@
+mod variants;
+
 use super::{fighter_name, hint, label};
 use crate::{
     log::{Log, Sample, usage},
@@ -64,7 +66,8 @@ fn ticks(log: &Log, seat: usize) -> Vec<Tick<'_>> {
         .map(|group| {
             let first = &group[0];
             let conflict = group.iter().any(|s| {
-                s.masks[seat] != first.masks[seat]
+                s.round != first.round
+                    || s.masks[seat] != first.masks[seat]
                     || face(s) != face(first)
                     || s.observed
                         .as_ref()
@@ -275,8 +278,10 @@ fn report(log: &Log, seat: usize, actions: &usage::Meter, book: Option<&[Move]>)
             "starts": row.indices.len(), "examples": examples,
         }));
     }
+    let variants = variants::groups(log, id, actions, &ticks);
     json!({
         "seat": seat + 1, "fighter": fighter, "characterId": id, "hasDustloop": book.is_some(),
+        "variantGroups": variants,
         "unmappedStarts": total, "contextStarts": context_starts, "needsReview": total - context_starts,
         "omittedExamples": total - (MAX_EXAMPLES - budget),
         "omittedStates": unknown.len() - states.len(), "states": states,
@@ -289,9 +294,10 @@ pub(crate) fn extract(log: &Log, books: [Option<&[Move]>; 2]) -> Value {
     json!({
         "schema": 1, "mappingRevision": move_data::active().revision,
         "basis": "Unmapped state transitions excluding CmnAct. Known phases and missing state names are included as context. Other states need review. No move counts are changed.",
+        "variantBasis": variants::BASIS,
         "inputs": format!("Up to {LOOKBACK} preceding ticks. Relative numpad uses observed facing. New buttons are attack bit flags. Null means unavailable."),
         "buttons": {"P": 16, "K": 32, "S": 64, "H": 128, "D": 256},
-        "limits": format!("At most {MAX_STATES} states and {MAX_EXAMPLES} examples per seat. Dustloop candidates use fresh presses up to 8 ticks before or at the start, up to 8 per press."),
+        "limits": format!("At most {MAX_STATES} unmapped states and {MAX_EXAMPLES} unmapped examples per seat. Up to {} examples per variant group. Dustloop candidates use fresh presses up to 8 ticks before or at the start, up to 8 per press.", variants::MAX_EXAMPLES),
         "seats": seats,
     })
 }
@@ -301,7 +307,7 @@ mod tests {
     use super::*;
     use crate::log;
 
-    fn observed(rows: &[(u32, u16, &str)]) -> Log {
+    pub(super) fn observed(rows: &[(u32, u16, &str)]) -> Log {
         let mut csv = String::from(
             "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p1_y,p1_face,p2_rec,p2_action_id,p2_x,p2_y,p2_face,p1_tension_raw,p1_burst_raw,p2_tension_raw,p2_burst_raw,p1_hp,p2_hp,p1_bbs,p2_bbs\n",
         );

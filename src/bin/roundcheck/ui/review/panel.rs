@@ -5,21 +5,21 @@ use usage::{Rows, Source};
 pub(in crate::ui) fn paint(a: &mut App, c: &mut Canvas) {
     let x = c.w - 342;
     c.fill([x - 11, 114, 1, c.h - 239], LINE);
-    for (i, (pane, title)) in [
-        (Pane::Summary, "Summary"),
-        (Pane::Activity, "Activity"),
-        (Pane::Frame, "Frame"),
-        (Pane::Notes, "Notes"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let mut left = x;
+    for (pane, title, width) in [
+        (Pane::Summary, "Summary", 76),
+        (Pane::Activity, "Activity", 65),
+        (Pane::Guard, "Guard", 55),
+        (Pane::Frame, "Frame", 58),
+        (Pane::Notes, "Notes", 54),
+    ] {
         c.segment(
-            [x + i as i32 * 82, 114, 78, 30],
+            [left, 114, width, 30],
             title,
             Act(Change::Pane(pane)),
             a.review.pane == pane,
         );
+        left += width + 3;
     }
     let bottom = c.h - 131;
     if let Some(target) = a.review.pinned {
@@ -31,6 +31,7 @@ pub(in crate::ui) fn paint(a: &mut App, c: &mut Canvas) {
     match a.review.pane {
         Pane::Activity => activity(a, c, x, bottom),
         Pane::Summary => summary(a, c, x, bottom),
+        Pane::Guard => guard::paint(a, c, x, bottom),
         Pane::Frame => frame(a, c, x, bottom),
         Pane::Notes => notes(a, c, x, bottom),
     }
@@ -182,6 +183,18 @@ fn summary(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
         false,
     );
 }
+pub(super) fn seats(a: &App, c: &mut Canvas, x: i32, slot: Option<&Slot>) {
+    let seat = a.review.seat;
+    for i in 0..2 {
+        let name = slot.map_or("", |s| &s.chars[i]);
+        c.segment(
+            [x + 108 * i as i32, 155, 102, 29],
+            &format!("P{}  {name}", i + 1),
+            Act(Change::Seat(i)),
+            seat == i,
+        );
+    }
+}
 fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
     let seat = a.review.seat;
     let src = if a.log.is_none() {
@@ -193,15 +206,7 @@ fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
         .slots
         .get(a.selected)
         .filter(|_| a.linked_log().is_some() || a.log.is_none());
-    for i in 0..2 {
-        let name = slot.map_or("", |s| &s.chars[i]);
-        c.segment(
-            [x + 108 * i as i32, 155, 102, 29],
-            &format!("P{}  {name}", i + 1),
-            Act(Change::Seat(i)),
-            seat == i,
-        );
-    }
+    seats(a, c, x, slot);
     c.button(
         [x + 216, 155, 104, 29],
         "Compare",

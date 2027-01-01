@@ -15,8 +15,10 @@ mod tests;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Change {
     Save,
+    CompactPlain,
     Compact,
     Subtitles,
+    Burned { compact: bool },
     Open,
 }
 
@@ -98,12 +100,18 @@ impl App {
             id,
             selection,
             offsets: self.slots[self.selected].review.video_offsets.clone(),
-            subtitles: matches!(change, Change::Subtitles | Change::Compact),
-            compact: change == Change::Compact,
+            subtitles: !matches!(change, Change::Save | Change::CompactPlain),
+            compact: matches!(
+                change,
+                Change::Compact | Change::CompactPlain | Change::Burned { compact: true }
+            ),
         };
         self.clip.worker = Some(
             thread::Builder::new()
-                .spawn(move || request.save())
+                .spawn(move || match change {
+                    Change::Burned { .. } => request.export(encode::Captions::Burned),
+                    _ => request.save(),
+                })
                 .map_err(|e| format!("Cannot start clip export. {e}"))?,
         );
         self.status = "Saving clip to the Clips folder in recordings…".into();
@@ -128,6 +136,10 @@ struct Request {
 
 impl Request {
     fn save(self) -> Outcome<PathBuf> {
+        self.export(encode::Captions::Track)
+    }
+
+    fn export(self, render: fn(String) -> encode::Captions) -> Outcome<PathBuf> {
         let path = recording(&self.csv, &self.id)?;
         let file = File::options()
             .read(true)
@@ -164,7 +176,7 @@ impl Request {
         let (start, length) = window(selected, duration)?;
         let captions = self
             .subtitles
-            .then(|| subtitles(&log, &times, start, length));
+            .then(|| render(subtitles(&log, &times, start, length)));
         let dir = clips_dir(&self.root)?;
         encode::save(&dir, &path, start, length, captions, self.compact)
     }

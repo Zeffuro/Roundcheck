@@ -25,10 +25,7 @@ impl Reaction {
 
 fn reaction(name: &str) -> Option<Reaction> {
     match name {
-        "CmnActHighGuardLoop"
-        | "CmnActMidGuardLoop"
-        | "CmnActCrouchGuardLoop"
-        | "CmnActAirGuardLoop" => Some(Reaction::Block),
+        guard if log::guard::holding(guard) => Some(Reaction::Block),
         "CmnActFloatDamage" => Some(Reaction::Hit),
         _ => {
             let (pose, level) = name.strip_prefix("CmnActNokezori")?.split_once("Lv")?;
@@ -194,10 +191,7 @@ fn inspect(log: &log::Log, seat: usize, i: usize, rows: Option<&[Move]>) -> Mete
     }
     if !recognized && !name.ends_with("Exe") && !name.ends_with("_exe") {
         meter.context = match name {
-            "CmnActHighGuardEnd"
-            | "CmnActMidGuardEnd"
-            | "CmnActCrouchGuardEnd"
-            | "CmnActAirGuardEnd" => Some("Guard ending".into()),
+            guard if log::guard::ending(guard) => Some("Guard ending".into()),
             "CmnActGuardLanding" => Some("Guard landing".into()),
             _ if name.starts_with("WSB_") || name.starts_with("WorldSideBreak_") => None,
             _ => log::moves::context(id, name).map(str::to_owned),

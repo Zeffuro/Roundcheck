@@ -1,6 +1,7 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+pub mod guard;
 pub mod health;
 pub(crate) mod moves;
 mod retail;

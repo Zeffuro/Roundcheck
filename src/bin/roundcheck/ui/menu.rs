@@ -6,6 +6,7 @@ use filters::{Key, Status};
 pub(super) enum Kind {
     Library,
     Share,
+    ExportClip,
     Commands,
     Clips,
     Clip(automatic::ClipRef),
@@ -188,21 +189,26 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
             }
             push("Full match JSON", FullData, false);
         }
+        Menu(Kind::ExportClip) => {
+            use clip::Change::{Burned, Compact, CompactPlain, Save, Subtitles};
+            for (size, compact, plain, track) in [
+                ("Original size", false, Save, Subtitles),
+                ("Up to 720p", true, CompactPlain, Compact),
+            ] {
+                push(&format!("{size}, no subtitles"), Clip(plain), false);
+                push(&format!("{size}, switchable subtitles"), Clip(track), false);
+                push(
+                    &format!("{size}, burned-in subtitles"),
+                    Clip(Burned { compact }),
+                    false,
+                );
+            }
+        }
         Menu(Kind::Files) => {
             if a.recording_csv.is_some() && a.linked_log().is_some() {
                 push("Open MP4 with sound", Clip(clip::Change::Open), false);
                 if a.tab == Section::FrameLog {
-                    push(
-                        "Compact clip with subtitles (up to 720p)",
-                        Clip(clip::Change::Compact),
-                        false,
-                    );
-                    push("Clip 8s around cursor", Clip(clip::Change::Save), false);
-                    push(
-                        "Clip 8s with subtitle track",
-                        Clip(clip::Change::Subtitles),
-                        false,
-                    );
+                    push("Clip 8s around cursor…", Menu(Kind::ExportClip), false);
                 }
             }
             if a.linked_log().is_some() {
@@ -362,6 +368,9 @@ pub(super) fn help(action: Action) -> Option<&'static str> {
             "Shift the preview and clips. Replay inputs stay unchanged."
         }
         Review(review::Change::Loop) => "Set start and end at two different video positions.",
+        Review(review::Change::Pane(review::Pane::Guard)) => {
+            "Compare both players after guard. Select a row to review the exchange."
+        }
         Review(review::Change::Pane(review::Pane::Frame)) => {
             "Reference timings may differ from this replay patch."
         }

@@ -379,7 +379,12 @@ fn bounds(id: usize) -> Result<UiaRect> {
         (0, 0, r.right, r.bottom)
     } else {
         let [x, y, w, h] = tree().item(id)?.rect;
-        (px(x, d), px(y, d), px(w, d), px(h, d))
+        (
+            px(x, d),
+            px(y, d),
+            px(x + w, d) - px(x, d),
+            px(y + h, d) - px(y, d),
+        )
     };
     Ok(UiaRect {
         left: f64::from(p.x + x),

@@ -178,9 +178,13 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             }
             None
         }
-        WM_SIZE => {
-            if wp == SIZE_MINIMIZED as usize && a.player.playing() {
-                a.player.toggle();
+        WM_SIZE | WM_DPICHANGED => {
+            if msg == WM_SIZE && wp == SIZE_MINIMIZED as usize {
+                if a.player.playing() {
+                    a.player.toggle();
+                }
+            } else {
+                a.resize_editor(d);
             }
             None
         }

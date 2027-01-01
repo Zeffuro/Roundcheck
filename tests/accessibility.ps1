@@ -84,7 +84,23 @@ try {
     $null = Find-Control 'Open Review'
     Invoke-Control (Find-Control 'Open Review')
     $null = Find-Control 'Export & files'
-    "Update navigation, modal isolation, search and return passed."
+    Invoke-Control (Find-Control 'Guard')
+    $null = Find-Control 'Requires a paired frame log.'
+    if ((Find-Control 'Guard').Current.ItemStatus -ne 'Selected') {throw 'Guard selection missing'}
+    Invoke-Control (Find-Control 'Library')
+    $seat = 'Your side, player 2, Bridget'
+    Invoke-Control (Find-Control $seat)
+    for ($i=0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 75
+        $rows = $root.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
+        if (@($rows | ForEach-Object {$_.Current.Name}) -like 'REP044*You play P2*') {break}
+    }
+    if ($i -eq 60 -or (Find-Control $seat).Current.ItemStatus -ne 'Selected') {throw 'P2 not announced'}
+    Invoke-Control (Find-Control 'Feedback')
+    $null = Find-Control 'Copy for coach'
+    [void][PreviewWindow]::PostMessage($window,0x100,27,1)
+    $null = Find-Control 'Rematches'
+    "Update navigation, modal isolation, search, guard, side selection and return passed."
 } finally {
     if ($window -ne [IntPtr]::Zero -and !$app.HasExited) {
         [void][PreviewWindow]::PostMessage($window,0x10,0,0)

@@ -9,6 +9,10 @@ const CSV: &str = "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p
 1,3,3,3,64,5,0,0,0,0,4,0,0,1,0,0,0,0,350,420";
 
 fn fixture(name: &str) -> Request {
+    recording_fixture(name, CSV, "[0,5000,6000]")
+}
+
+fn recording_fixture(name: &str, data: &str, times: &str) -> Request {
     let root = std::env::temp_dir().join(format!("clip {name} {}", std::process::id()));
     fs::create_dir(&root).unwrap();
     File::create_new(root.join(".roundcheck-v1")).unwrap();
@@ -16,14 +20,14 @@ fn fixture(name: &str) -> Request {
     fs::create_dir_all(&dir).unwrap();
     let csv = dir.join("observed.csv");
     let id = "a".repeat(64);
-    fs::write(&csv, CSV).unwrap();
+    fs::write(&csv, data).unwrap();
     let receipt = serde_json::json!({
         "version":1,"requestedSha256":id,"bothInputStreamsMatched":true,
         "recordingFinished":true,"observationFinished":true,
-        "observedSha256":format!("{:x}",Sha256::digest(CSV))
+        "observedSha256":format!("{:x}",Sha256::digest(data))
     });
     fs::write(dir.join("verified-inputs.json"), receipt.to_string()).unwrap();
-    fs::write(dir.join("video-ms.json"), "[0,5000,6000]").unwrap();
+    fs::write(dir.join("video-ms.json"), times).unwrap();
     let capture = observations::read_log(&csv).unwrap().capture.unwrap();
     Request {
         root,
@@ -155,8 +159,9 @@ fn decode(path: &Path, args: &[&str]) -> Vec<u8> {
 #[test]
 #[ignore = "requires FFmpeg with libx264 and ffprobe"]
 fn exports_verified_mp4_with_optional_audio_and_timed_text() {
-    for sound in [true, false] {
+    for (sound, compact) in [(true, false), (false, true), (true, true), (false, false)] {
         let mut request = fixture(if sound { "audio" } else { "silent" });
+        request.compact = compact;
         let root = request.root.clone();
         let video = request.csv.with_file_name("replay.mp4");
         let mut cmd = Command::new(roundcheck::ffmpeg::find().unwrap());
@@ -173,7 +178,6 @@ fn exports_verified_mp4_with_optional_audio_and_timed_text() {
             cmd.args(["-f", "lavfi", "-i", "sine=f=500:r=48000:d=12"]);
         } else {
             request.subtitles = false;
-            request.compact = true;
             request.offsets[1].1 = -60;
             request.selection = Selection::Sample(
                 observations::read_log(&request.csv)
@@ -222,6 +226,7 @@ fn exports_verified_mp4_with_optional_audio_and_timed_text() {
         assert_eq!(frame[0] > 128, starts_after_white_transition);
         let streams = info["streams"].as_array().unwrap();
         assert_eq!(streams[0]["codec_name"], "h264");
+        assert_eq!(streams[0]["height"], 90);
         assert!(
             (streams[0]["duration"]
                 .as_str()
@@ -260,6 +265,97 @@ fn exports_verified_mp4_with_optional_audio_and_timed_text() {
                 .contains("FFmpeg failed")
         );
         assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires FFmpeg with libass, libx264 and ffprobe"]
+fn burned_analysis_follows_the_clip_clock_without_a_subtitle_stream() {
+    use std::fmt::Write;
+    let mut csv = CSV.lines().next().unwrap().to_owned();
+    let mut times = Vec::new();
+    for i in 0..720 {
+        let hp = if (300..360).contains(&i) { 111 } else { 420 };
+        write!(
+            csv,
+            "\n1,{i},{i},{i},16,5,0,0,0,0,4,0,0,1,0,0,0,0,{hp},{hp}"
+        )
+        .unwrap();
+        times.push(i * 1000 / 60);
+    }
+    let times = serde_json::to_string(&times).unwrap();
+    for compact in [false, true] {
+        let mut request = recording_fixture("burn ' [a],x=1;", &csv, &times);
+        let root = request.root.clone();
+        let video = request.csv.with_file_name("replay.mp4");
+        let mut cmd = Command::new(roundcheck::ffmpeg::find().unwrap());
+        cmd.creation_flags(CREATE_NO_WINDOW).args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=1344x756:r=10:d=12",
+        ]);
+        if compact {
+            cmd.args(["-f", "lavfi", "-i", "sine=f=500:r=48000:d=12"]);
+        }
+        assert!(
+            cmd.args(["-metadata", "title=private-title", "-c:v", "libx264", "-n"])
+                .arg(&video)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let original = fs::read(&video).unwrap();
+        let capture = observations::read_log(&request.csv)
+            .unwrap()
+            .capture
+            .unwrap();
+        request.selection = Selection::Sample(capture, 300, vec![]);
+        request.compact = compact;
+        let output = request.export(encode::Captions::Burned).unwrap();
+        let info = probe(&output);
+        assert!(!info.to_string().contains("private-"));
+        let streams = info["streams"].as_array().unwrap();
+        assert_eq!(streams.len(), if compact { 2 } else { 1 });
+        if compact {
+            assert_eq!(streams[1]["codec_name"], "aac");
+        }
+        assert_eq!(streams[0]["codec_name"], "h264");
+        assert_eq!(streams[0]["height"], if compact { 720 } else { 756 });
+        assert_eq!(streams[0]["width"], if compact { 1280 } else { 1344 });
+        let pixels = decode(
+            &output,
+            &[
+                "-vf",
+                "fps=1,scale=640:360",
+                "-pix_fmt",
+                "gray",
+                "-f",
+                "rawvideo",
+            ],
+        );
+        let (frames, tail) = pixels.as_chunks::<{ 640 * 360 }>();
+        assert!(tail.is_empty());
+        assert_eq!(frames.len(), 8);
+        for frame in frames {
+            assert!(frame[..640 * 300].iter().all(|&v| v < 32));
+            assert!(frame[640 * 300..].iter().filter(|&&v| v > 128).count() > 200);
+        }
+        let changed = |a: usize, b: usize| {
+            frames[a]
+                .iter()
+                .zip(&frames[b])
+                .filter(|(x, y)| x.abs_diff(**y) > 96)
+                .count()
+        };
+        assert!(changed(2, 3) > 100 && changed(3, 4) > 100);
+        assert!(changed(2, 4) < 20);
+        assert_eq!(fs::read(&video).unwrap(), original);
+        assert_eq!(fs::read_dir(root.join("Clips")).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 }

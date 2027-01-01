@@ -5,7 +5,10 @@ use windows_sys::Win32::{
     Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{
         Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
-        Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+        Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
+            MonitorFromWindow,
+        },
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
@@ -243,32 +246,85 @@ fn outer_size(hwnd: HWND, width: i32, height: i32) -> POINT {
     }
 }
 
-fn position_window(hwnd: HWND) {
+fn work_area(hwnd: HWND, suggested: Option<&RECT>) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     unsafe {
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
+        let monitor = match suggested {
+            Some(rect) => MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST),
+            None => MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
         };
-        let size = outer_size(hwnd, 1160, 760);
-        let mut flags = SWP_NOZORDER | SWP_NOACTIVATE;
-        let (mut width, mut height) = (size.x, size.y);
-        let (mut x, mut y) = (0, 0);
-        if GetMonitorInfoW(
-            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        ) != 0
-        {
-            let work = monitor.rcWork;
-            let min = outer_size(hwnd, 940, 620);
-            width = width.min(work.right - work.left).max(min.x);
-            height = height.min(work.bottom - work.top).max(min.y);
-            x = work.left + ((work.right - work.left - width) / 2).max(0);
-            y = work.top + ((work.bottom - work.top - height) / 2).max(0);
-        } else {
-            flags |= SWP_NOMOVE;
-        }
-        SetWindowPos(hwnd, null_mut(), x, y, width, height, flags);
+        (GetMonitorInfoW(monitor, &mut info) != 0).then_some(info.rcWork)
     }
+}
+
+fn fit(work: RECT, size: POINT, requested: Option<POINT>) -> RECT {
+    let width = size.x.min(work.right - work.left);
+    let height = size.y.min(work.bottom - work.top);
+    let left = requested.map_or(work.left + (work.right - work.left - width) / 2, |p| {
+        p.x.clamp(work.left, work.right - width)
+    });
+    let top = requested.map_or(work.top + (work.bottom - work.top - height) / 2, |p| {
+        p.y.clamp(work.top, work.bottom - height)
+    });
+    RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+fn position_window(hwnd: HWND) {
+    let size = outer_size(hwnd, 1160, 760);
+    let mut flags = SWP_NOZORDER | SWP_NOACTIVATE;
+    let r = if let Some(work) = work_area(hwnd, None) {
+        fit(work, size, None)
+    } else {
+        flags |= SWP_NOMOVE;
+        RECT {
+            right: size.x,
+            bottom: size.y,
+            ..Default::default()
+        }
+    };
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            flags,
+        );
+    }
+}
+
+#[test]
+fn restored_window_fits_secondary_with_negative_origin_and_taskbar() {
+    let work = RECT {
+        left: -1600,
+        top: -84,
+        right: 0,
+        bottom: 730,
+    };
+    let small = fit(
+        work,
+        POINT { x: 1000, y: 680 },
+        Some(POINT { x: -300, y: 175 }),
+    );
+    assert_eq!(
+        (small.left, small.top, small.right, small.bottom),
+        (-1000, 50, 0, 730)
+    );
+    let large = fit(work, POINT { x: 1900, y: 1350 }, None);
+    assert_eq!(
+        (large.left, large.top, large.right, large.bottom),
+        (-1600, -84, 0, 730)
+    );
 }
 
 fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -367,11 +423,32 @@ unsafe extern "system" fn window_proc(
         match msg {
             WM_ERASEBKGND => return 1,
             WM_GETMINMAXINFO if lparam != 0 => {
-                (*(lparam as *mut MINMAXINFO)).ptMinTrackSize = outer_size(hwnd, 940, 620);
+                let (w, h) = super::ui::MIN_CLIENT;
+                let mut min = outer_size(hwnd, w, h);
+                if let Some(work) = work_area(hwnd, None) {
+                    min.x = min.x.min(work.right - work.left);
+                    min.y = min.y.min(work.bottom - work.top);
+                }
+                (*(lparam as *mut MINMAXINFO)).ptMinTrackSize = min;
                 return 0;
             }
             WM_DPICHANGED if lparam != 0 => {
-                let rect = *(lparam as *const RECT);
+                let mut rect = *(lparam as *const RECT);
+                if IsZoomed(hwnd) == 0
+                    && let Some(work) = work_area(hwnd, Some(&rect))
+                {
+                    rect = fit(
+                        work,
+                        POINT {
+                            x: rect.right - rect.left,
+                            y: rect.bottom - rect.top,
+                        },
+                        Some(POINT {
+                            x: rect.left,
+                            y: rect.top,
+                        }),
+                    );
+                }
                 SetWindowPos(
                     hwnd,
                     null_mut(),
@@ -381,6 +458,7 @@ unsafe extern "system" fn window_proc(
                     rect.bottom - rect.top,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
+                super::ui::event(hwnd, msg, wparam, lparam);
                 return 0;
             }
             _ if taskbar == 0 => return DefWindowProcW(hwnd, msg, wparam, lparam),

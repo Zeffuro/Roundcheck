@@ -76,12 +76,54 @@ pub(super) fn reserve(dir: &Path, stamp: u128) -> io::Result<(PathBuf, File)> {
     }
 }
 
+pub(super) enum Captions {
+    Track(String),
+    Burned(String),
+}
+
+const SCALE: &str = r"scale=-2:min(720\,ih):flags=lanczos";
+
+fn burn_filter(cues: &str, compact: bool) -> Outcome<String> {
+    if cues.is_empty()
+        || !cues
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" \n:,-+>?".contains(&b))
+    {
+        return Err("Cannot render analysis subtitles for this clip.".into());
+    }
+    // FFmpeg opens the subtitle source twice. Keep the generated SRT in a reusable data URL.
+    let mut filter = String::new();
+    if compact {
+        filter.push_str(SCALE);
+        filter.push(',');
+    }
+    filter.push_str(r"subtitles='data\:text/plain,");
+    filter.push_str(&cues.replace(':', r"\:"));
+    filter.push_str("':force_style='Bold=1,Fontsize=16,Outline=1,MarginV=12'");
+    Ok(filter)
+}
+
+#[test]
+fn burn_filter_rejects_empty_cues_and_filter_syntax() {
+    for bad in [
+        "",
+        "P1 ' ,hflip",
+        "P2 \\N",
+        "{\\pos(0,0)}",
+        "[in];movie=x",
+        "P1\0",
+    ] {
+        assert!(burn_filter(bad, false).is_err());
+    }
+    assert!(burn_filter("1\n00:00:00,000 --> 00:00:01,000\nP1 5P+K  P2 ?\n", true).is_ok());
+}
+
 pub(super) fn save(
     dir: &Path,
     video: &Path,
     start: f64,
     length: f64,
-    captions: Option<String>,
+    captions: Option<Captions>,
     compact: bool,
 ) -> Outcome<PathBuf> {
     let exe = roundcheck::ffmpeg::find().ok_or("Run Install FFmpeg.cmd to export clips.")?;
@@ -109,22 +151,26 @@ pub(super) fn save(
             "-i",
         ])
         .arg(video);
-    if captions.is_some() {
+    if matches!(captions, Some(Captions::Track(_))) {
         cmd.args(["-f", "srt", "-protocol_whitelist", "pipe", "-i", "pipe:0"]);
     }
     cmd.args(["-map", "0:V:0", "-map", "0:a:0?"]);
-    if captions.is_some() {
-        cmd.args(["-map", "1:s:0", "-c:s", "mov_text", "-disposition:s:0", "0"]);
+    if compact && !matches!(captions, Some(Captions::Burned(_))) {
+        cmd.args(["-vf", SCALE]);
     }
+    let input = match captions {
+        Some(Captions::Track(cues)) => {
+            cmd.args(["-map", "1:s:0", "-c:s", "mov_text", "-disposition:s:0", "0"]);
+            Some(cues)
+        }
+        Some(Captions::Burned(cues)) => {
+            cmd.args(["-/filter:v", "pipe:0"]);
+            Some(burn_filter(&cues, compact)?)
+        }
+        None => None,
+    };
     if compact {
-        cmd.args([
-            "-vf",
-            "scale=-2:min(720\\,ih):flags=lanczos",
-            "-maxrate:v",
-            "6800k",
-            "-bufsize:v",
-            "4500k",
-        ]);
+        cmd.args(["-maxrate:v", "6800k", "-bufsize:v", "4500k"]);
     }
     cmd.args([
         "-map_metadata",
@@ -160,7 +206,7 @@ pub(super) fn save(
     let (path, output) = reserve(dir, stamp).map_err(|e| format!("Cannot create clip. {e}"))?;
     // Give FFmpeg the exclusive handle so it never reopens a name or replaces a file.
     cmd.stdout(output.try_clone().map_err(|e| e.to_string())?);
-    run(cmd, captions)?;
+    run(cmd, input)?;
     output
         .sync_all()
         .map_err(|e| format!("Cannot finish clip. {e}"))?;
@@ -172,12 +218,12 @@ pub(super) fn save(
     Ok(path)
 }
 
-fn run(mut cmd: Command, captions: Option<String>) -> Outcome<()> {
+fn run(mut cmd: Command, input: Option<String>) -> Outcome<()> {
     let failed = |e| format!("Cannot start FFmpeg. {e}");
     let job = job().map_err(failed)?;
     let mut child = cmd
         .creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW)
-        .stdin(if captions.is_some() {
+        .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -199,7 +245,7 @@ fn run(mut cmd: Command, captions: Option<String>) -> Outcome<()> {
             drop(job);
             expired
         });
-        let writer = s.spawn(move || match (stdin, captions) {
+        let writer = s.spawn(move || match (stdin, input) {
             (Some(mut pipe), Some(text)) => pipe.write_all(text.as_bytes()).is_ok(),
             (_, None) => true,
             _ => false,
@@ -218,6 +264,11 @@ fn run(mut cmd: Command, captions: Option<String>) -> Outcome<()> {
     let output = result.map_err(|e| format!("Cannot finish FFmpeg. {e}"))?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
+        if detail.contains("No such filter: 'subtitles'")
+            || detail.contains("Unrecognized option '/filter:v'")
+        {
+            return Err("Burned-in subtitles require a recent FFmpeg with libass. Try switchable subtitles or run Install FFmpeg.cmd.".into());
+        }
         let line = detail
             .lines()
             .next()

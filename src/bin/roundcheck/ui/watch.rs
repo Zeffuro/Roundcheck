@@ -247,15 +247,22 @@ impl App {
         if index.is_none() {
             self.keep_draft();
         }
-        if index.is_none() && self.tab == Section::FrameLog {
+        if index.is_none() && view::parent(self.tab) == Section::FrameLog {
             self.tab = Section::Replays;
         }
+        let old_side = self.slots.get(self.selected).map(Slot::local_side);
         self.slots = rows;
         self.identify_clips();
         self.batch.retain(&self.slots);
         if self.slots.is_empty() {
             self.clear_selection();
         } else if let Some(i) = index {
+            let slot = &self.slots[i];
+            if let Some(previous) = old_side
+                && slot.local_side() != previous
+            {
+                self.review.choose_player(slot.review.side);
+            }
             self.selected = i;
         } else {
             self.select(0);

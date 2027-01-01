@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod guard;
 mod move_ref;
 mod panel;
 pub(super) use move_ref::MoveRef;
@@ -17,6 +18,7 @@ pub(super) enum Pane {
     #[default]
     Summary,
     Activity,
+    Guard,
     Frame,
     Notes,
 }
@@ -43,6 +45,8 @@ pub(super) enum Change {
 #[derive(Default)]
 pub(super) struct Session {
     pub back: Option<Section>,
+    report_from: Option<Section>,
+    exchange_from: Option<Section>,
     pub zoom: Zoom,
     pub anchor: usize,
     pub groups: bool,
@@ -115,6 +119,18 @@ pub(super) fn group_label(a: &App, i: usize) -> Option<String> {
     Some(label)
 }
 impl Session {
+    pub fn enter(&mut self, from: Section) {
+        self.back = Some(from);
+        self.exchange_from = None;
+        self.report_from = None;
+    }
+
+    pub fn remember_origin(&mut self, previous: Section) {
+        if previous == Section::FrameLog || view::parent(previous) != Section::FrameLog {
+            self.report_from = Some(previous);
+        }
+    }
+
     pub fn reset(&mut self, seat: usize) {
         *self = Self {
             seat,
@@ -135,9 +151,29 @@ impl Session {
                 || !rematch(&a.slots[i - 1], &a.slots[i])
                 || self.expanded.contains(&a.slots[head(&a.slots, i)].id))
     }
+    fn back_target(&mut self, current: Section) -> Section {
+        match current {
+            Section::FrameLog => self
+                .exchange_from
+                .take()
+                .or_else(|| self.back.take())
+                .unwrap_or(Section::Replays),
+            Section::Usage | Section::Moves | Section::Feedback => {
+                self.report_from.take().unwrap_or(Section::FrameLog)
+            }
+            _ => Section::Replays,
+        }
+    }
+
     pub fn exchange(&mut self, i: usize, from: Section) {
         self.pinned = None;
-        self.back = Some(from);
+        if from != Section::FrameLog {
+            if view::parent(from) == Section::FrameLog {
+                self.exchange_from = Some(from);
+            } else {
+                self.enter(from);
+            }
+        }
         self.anchor = i;
         self.zoom = Zoom::Exchange;
     }
@@ -198,12 +234,8 @@ impl App {
                 if self.tab == Section::FrameLog && r.close_reference() {
                     return Ok(());
                 }
-                let tab = match self.tab {
-                    Section::FrameLog => r.back.take().unwrap_or(Section::Replays),
-                    Section::Usage | Section::Moves | Section::Feedback => Section::FrameLog,
-                    _ => Section::Replays,
-                };
-                return self.click(hwnd, Action::Tab(tab));
+                let tab = r.back_target(self.tab);
+                return self.click(hwnd, Action::ReturnTo(tab));
             }
             Expand(i) => {
                 let games = series(&self.slots, i)
@@ -293,11 +325,7 @@ impl App {
             }
             Next(n) => r.scroll(n),
             Exchange(i) => {
-                let from = if self.tab == Section::FrameLog {
-                    r.back.unwrap_or(Section::Replays)
-                } else {
-                    self.tab
-                };
+                let from = self.tab;
                 self.click(hwnd, Action::LogJump(i))?;
                 self.review.exchange(self.sample, from);
             }
@@ -438,6 +466,41 @@ pub(super) fn highlights(a: &App, c: &mut Canvas, x: i32, w: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn report_navigation_retains_the_original_view() {
+        let mut r = Session::default();
+        r.remember_origin(Section::Replays);
+        r.remember_origin(Section::Feedback);
+        assert!(r.report_from == Some(Section::Replays));
+        r.remember_origin(Section::FrameLog);
+        r.remember_origin(Section::Usage);
+        assert!(r.report_from == Some(Section::FrameLog));
+        r.reset(0);
+        assert!(r.report_from.is_none());
+    }
+
+    #[test]
+    fn exchange_returns_through_feedback_without_losing_the_entry_point() {
+        use Section::*;
+        for origin in [Replays, FrameLog] {
+            let mut r = Session {
+                back: Some(Practice),
+                ..Session::default()
+            };
+            r.remember_origin(origin);
+            r.exchange(15, Feedback);
+            r.exchange(16, FrameLog);
+            assert!(r.back_target(FrameLog) == Feedback);
+            assert!(r.back_target(Feedback) == origin);
+            if origin == FrameLog {
+                assert!(r.back_target(FrameLog) == Practice);
+            }
+            r.exchange(17, Usage);
+            r.enter(Replays);
+            assert!(r.back_target(FrameLog) == Replays);
+        }
+    }
+
     #[test]
     fn consecutive_rematches_have_one_header_and_respect_identity() {
         let mut slots = crate::model::preview().unwrap();

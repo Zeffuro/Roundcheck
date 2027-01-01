@@ -14,6 +14,8 @@ For automatic menu selection use the English menus, default keyboard controls an
 
 Zoom in and open **Frame** to see likely hitstun and blockstun from observed actions. Startup, active windows, gaps and recovery use the current move reference. Treat them as estimates. Conflicting actions and ambiguous variants can leave the timing blank.
 
+Open **Guard** to compare each player's next recorded action and the first HP drop within 15 game frames of the last guard loop. Choose a row to jump there. Missing or conflicting frames can shorten the comparison. These observations alone cannot confirm a punish or frame advantage.
+
 ## Trends
 
 Select **Session summary** in Library or **Latest session** in Trends. The newest local replay date sets the session, even if those matches still need logs. The other filters stay in effect. Each topic shows the most frequent group with an eligible example.
@@ -55,6 +57,8 @@ Compact can lose fine detail in motion. High and Max allow hardware encoders to 
 
 Use **Export & files → Open recording folder** in Review to find `replay.mp4`. Keep `replay.ass` alongside it for subtitles. Keep `observed.csv`, `verified-inputs.json` and `video-ms.json` together for review. The log can contain repeated or missing samples even after both input buffers match.
 
+In Review, choose **Export & files → Clip 8s around cursor** to save an MP4 in the recordings folder under `Clips`. Choose original size or up to 720p. You can omit inputs and HP, add a switchable subtitle track or burn them permanently into the picture. Clips keep recorded audio even when the preview is muted. Check for visible names before sharing.
+
 ## Automatic recording
 
 Leave Roundcheck open and pick a mode in **Settings → Automatic**. Both use your recording quality, folder and audio settings.
@@ -68,7 +72,7 @@ Set a video count, a size limit or both. **Replay archive** keeps a separate num
 
 ## Sharing a match
 
-**Export & files** groups the local export options. **Copy for coach** copies a short brief. **Export slices** includes up to six 90-frame windows. **Export full data** includes both input tracks and all available paired samples. These exports omit names, profile links and notes. Check **Copy with notes** before sharing. Files stay local unless you share them.
+In **Export & files → Share for coaching**, copy a short summary or save a file. **Moment JSON** includes up to six 90-frame windows. **Full match JSON** includes both input tracks and all available paired samples. These exports omit names and profile links. Notes are optional for summaries and moments. Check the preview before sharing. Files stay local unless you share them.
 
 Inputs are screen-relative. An attempted command can fail to become a move. HP losses can include chip or self-damage, and character positions alone cannot establish attack reach. Ask an experienced player to check the footage.
 

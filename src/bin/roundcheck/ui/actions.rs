@@ -43,6 +43,7 @@ impl App {
                 .cursor_frame()
                 .ok_or("No matching replay frame for a note.")?;
         }
+        let previous = self.tab;
         let jump = match action {
             Jump(_) | Note(_) if self.log.is_some() && self.linked_log().is_none() => {
                 return Err("Close the external log before jumping into replay inputs.".into());
@@ -163,7 +164,7 @@ impl App {
             }
             Link(site) => site.open(hwnd)?,
             RefreshIcons => self.portraits.refresh(hwnd, true, true),
-            Tab(i) => {
+            Tab(i) | ReturnTo(i) => {
                 if i == Section::Settings && self.settings_page == 3 && !self.setup.available() {
                     self.probe();
                 }
@@ -173,7 +174,7 @@ impl App {
                         Section::Replays | Section::Practice | Section::Patterns
                     )
                 {
-                    self.review.back = Some(self.tab);
+                    self.review.enter(self.tab);
                 }
                 if i == Section::Replays {
                     self.reveal()
@@ -428,18 +429,25 @@ impl App {
         if matches!(action, SetResult(_) | Side(_) | AutoSide) && self.tab == Section::Replays {
             self.refilter();
         }
-        if self.tab != Section::FrameLog {
+        if view::parent(self.tab) != Section::FrameLog {
             self.close_player();
+        } else if self.tab != Section::FrameLog {
+            if !matches!(action, ReturnTo(_)) {
+                self.review.remember_origin(previous);
+            }
+            if self.player.playing() {
+                self.player.toggle();
+            }
+            self.resume_on_resize = false;
         } else {
-            if matches!(
-                action,
-                Jump(_) | Note(_) | LogJump(_) | Scroll(_) | Tab(Section::FrameLog)
-            ) && self.player.visible()
+            if matches!(action, Jump(_) | Note(_) | LogJump(_) | Scroll(_)) && self.player.visible()
             {
                 self.seek_player();
             }
-            if matches!(action, Tab(_) | Jump(_) | LogJump(_) | Log | Latest)
-                && !self.player.visible()
+            if matches!(
+                action,
+                Tab(_) | ReturnTo(_) | Jump(_) | LogJump(_) | Log | Latest
+            ) && !self.player.visible()
                 && self.recording_csv.is_some()
             {
                 self.auto_video();

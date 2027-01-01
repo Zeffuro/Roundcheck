@@ -391,6 +391,7 @@ pub(super) fn render(app: &Match, include_notes: bool) -> String {
                     let _ = writeln!(out, "    Dustloop    {data}");
                 }
             }
+            super::review::guard::summary(log, &app.meter.guards[i], i, &mut out);
             let h = &app.meter.data.health[i];
             if h.available {
                 let _ = writeln!(
