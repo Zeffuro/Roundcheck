@@ -1,3 +1,5 @@
+pub(crate) mod trails;
+
 use super::{Log, Tick, fighter_name, label, usage};
 use crate::log::review;
 use roundcheck::Notation;
@@ -6,12 +8,21 @@ use std::collections::BTreeMap;
 
 pub(super) const BASIS: &str = concat!(
     "Variant groups partition selected recognized families. Previous state means an adjacent observed route. ",
+    "Shared clock route means one ordered change from the preceding move to the family within the previous clock. ",
+    "transitionSampleIndex marks the first such family sample when it precedes the counted start. ",
     "Start input means a single fresh, facing-relative press on the start tick. ",
     "Diagonal press means a fresh press on the diagonal of an observed quarter circle, held for up to three ticks before reaching horizontal at the start. ",
+    "Button edge means one fresh attack at the start or in the preceding eight ticks with stable facing. ",
+    "matchedInput is the first compatible direction and button during that press, including Dash if held. ",
+    "freshPressOffsets and matchedInputOffset count ticks back from the counted start. previousClockStates lists up to four successive states on a mixed clock. ",
+    "observedPattern is a separate input-only clue in an unresolved example. A full motion, two down taps or a held directional Dust chord can coexist with an intervening move. ",
     "These observations do not confirm the executed variant. ",
     "Unresolved starts retain the family. Examples include up to 15 preceding relative inputs, oldest first, ending on the start tick."
 );
 pub(super) const MAX_EXAMPLES: usize = 16;
+const BUFFER: usize = 8;
+const ATTACKS: u16 = 0x1f0;
+const DASH: u16 = 0x400;
 
 enum Family {
     Route(&'static [&'static str]),
@@ -45,10 +56,23 @@ fn family(fighter: Option<&str>, state: &str) -> Option<Family> {
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Evidence<'a> {
-    Previous(&'a str, String),
+    Previous {
+        parent: &'a str,
+        name: String,
+        shared: bool,
+    },
     Input(String),
     Diagonal(String, String),
+    Edge(String, String),
     Unresolved(&'static str),
+}
+
+#[derive(Default)]
+struct Details<'a> {
+    transition: Option<usize>,
+    offsets: Option<Vec<usize>>,
+    competing: Option<&'a str>,
+    matched_offset: Option<usize>,
 }
 
 // A single input clock can span several consecutive game frames.
@@ -57,6 +81,115 @@ fn connected(log: &Log, previous: &Tick<'_>, start: &Tick<'_>) -> bool {
         && log.samples[previous.index..=start.index]
             .windows(2)
             .all(|pair| pair[0].round == pair[1].round && review::adjacent(&pair[0], &pair[1]))
+}
+
+// Require the same parent before and inside the mixed clock, then only the counted state.
+fn shared_transition(log: &Log, seat: usize, ticks: &[Tick<'_>], index: usize) -> Option<usize> {
+    let prior = &ticks[index.checked_sub(2)?];
+    let previous = &ticks[index - 1];
+    let start = &ticks[index];
+    let parent = prior.action?;
+    let state = start.action?;
+    if prior.clock == 0 || prior.conflict || parent == state || !connected(log, prior, previous) {
+        return None;
+    }
+    let rows = &log.samples[previous.index..start.index];
+    let split = rows.iter().take_while(|s| s.action[seat] == parent).count();
+    (split > 0 && split < rows.len() && rows[split..].iter().all(|s| s.action[seat] == state))
+        .then_some(previous.index + split)
+}
+
+fn button_edge<'a>(
+    log: &'a Log,
+    seat: usize,
+    allowed: &[&str],
+    ticks: &[Tick<'_>],
+    index: usize,
+    details: &mut Details<'a>,
+) -> Evidence<'a> {
+    let Some(first) = index.checked_sub(BUFFER + 1) else {
+        return Evidence::Unresolved("Incomplete press window");
+    };
+    let start = &ticks[index];
+    let mut inputs = [0; BUFFER + 2];
+    for (i, tick) in ticks[first..=index].iter().enumerate() {
+        let Some(input) = tick.input() else {
+            return Evidence::Unresolved("Incomplete press window");
+        };
+        if i > 0 && !connected(log, &ticks[first + i - 1], tick) {
+            return Evidence::Unresolved("Incomplete press window");
+        }
+        if tick.facing != start.facing {
+            return Evidence::Unresolved("Facing changed in press window");
+        }
+        inputs[i] = input;
+    }
+    let offsets = details.offsets.insert(
+        inputs
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, pair)| (pair[1] & !pair[0] & ATTACKS != 0).then_some(BUFFER - i))
+            .collect(),
+    );
+    let &[offset] = offsets.as_slice() else {
+        return Evidence::Unresolved(if offsets.is_empty() {
+            "No fresh attack in window"
+        } else {
+            "Multiple fresh presses"
+        });
+    };
+    let press = index - offset;
+    let input = inputs[press - first];
+    let button = input & ATTACKS;
+    if !button.is_power_of_two() {
+        return Evidence::Unresolved("Attack chord");
+    }
+    let transition = details.transition.unwrap_or(start.index);
+    let prior = ticks[press].index - 1;
+    if prior >= transition {
+        return Evidence::Unresolved("Press after observed transition");
+    }
+    let action = &log.samples[prior].action[seat];
+    if let Some(other) = log.samples[prior + 1..transition]
+        .iter()
+        .map(|s| s.action[seat].as_str())
+        .find(|&state| state != action)
+    {
+        details.competing = Some(other);
+        return Evidence::Unresolved("Intervening action");
+    }
+    let mut matched = None;
+    let mut matched_offset = None;
+    let end = if details.transition.is_some() {
+        index - 1
+    } else {
+        index
+    };
+    for (delta, &held) in inputs[press - first..=end - first].iter().enumerate() {
+        if held & button == 0 {
+            break;
+        }
+        if held & !(15 | button | DASH) != 0 {
+            return Evidence::Unresolved("Additional button");
+        }
+        let relative = Notation::Numpad.describe(held & !DASH);
+        if allowed.contains(&relative.as_str()) {
+            if matched.is_some_and(|m| m & 15 != held & 15) {
+                return Evidence::Unresolved("Competing directions");
+            }
+            matched.get_or_insert(held);
+            matched_offset.get_or_insert(offset - delta);
+        }
+    }
+    if let Some(held) = matched {
+        details.matched_offset = matched_offset;
+        Evidence::Edge(
+            Notation::Numpad.describe(input),
+            Notation::Numpad.describe(held),
+        )
+    } else {
+        Evidence::Unresolved("No matching family input during press")
+    }
 }
 
 fn diagonal_press(log: &Log, ticks: &[Tick<'_>], index: usize, input: u16) -> Option<String> {
@@ -86,35 +219,47 @@ fn diagonal_press(log: &Log, ticks: &[Tick<'_>], index: usize, input: u16) -> Op
 }
 
 fn identify<'a>(
-    log: &Log,
+    log: &'a Log,
+    seat: usize,
     family: &Family,
-    id: Option<u8>,
     ticks: &[Tick<'a>],
     index: usize,
+    details: &mut Details<'a>,
 ) -> Evidence<'a> {
     let start = &ticks[index];
     let Some(previous) = ticks[..index].last() else {
         return Evidence::Unresolved("Missing previous tick");
     };
-    if start.conflict || previous.conflict || start.action.is_none() || previous.action.is_none() {
+    if start.conflict || previous.conflict || start.action.is_none() {
         return Evidence::Unresolved("Conflicting observations");
     }
     if previous.clock == 0 || !connected(log, previous, start) || previous.action == start.action {
         return Evidence::Unresolved("No continuous transition");
     }
+    if previous.action.is_none() {
+        details.transition = shared_transition(log, seat, ticks, index);
+        if details.transition.is_none() {
+            return Evidence::Unresolved("Conflicting observations");
+        }
+    }
     match family {
         Family::Route(parents) => {
-            if let Some(parent) = previous.action
-                && parents.contains(&parent)
-                && let Some(name) = label(id, parent)
+            let parent = previous.sample.action[seat].as_str();
+            if parents.contains(&parent)
+                && let Some(name) = label(log.characters.map(|ids| ids[seat]), parent)
             {
-                Evidence::Previous(parent, name)
+                Evidence::Previous {
+                    parent,
+                    name,
+                    shared: details.transition.is_some(),
+                }
             } else {
                 Evidence::Unresolved("No matching preceding move")
             }
         }
         Family::Press(allowed) | Family::QuarterCircle(allowed) => {
-            if start.facing == previous.facing
+            if details.transition.is_none()
+                && start.facing == previous.facing
                 && let (Some(input), Some(held)) = (start.input(), previous.input())
                 && let relative = Notation::Numpad.describe(input)
                 && allowed.contains(&relative.as_str())
@@ -128,37 +273,61 @@ fn identify<'a>(
                     return Evidence::Diagonal(press, relative);
                 }
             }
-            Evidence::Unresolved("No matching fresh press")
+            button_edge(log, seat, allowed, ticks, index, details)
         }
     }
 }
 
-fn example(log: &Log, sample: u32, ticks: &[Tick<'_>], index: usize) -> Value {
+fn example(
+    log: &Log,
+    seat: usize,
+    sample: u32,
+    ticks: &[Tick<'_>],
+    index: usize,
+    details: Details<'_>,
+) -> Value {
     let tick = &ticks[index];
-    let mut inputs = Vec::new();
-    for i in (index.saturating_sub(15)..=index).rev() {
-        let current = &ticks[i];
-        if current.facing != tick.facing || (i < index && !connected(log, current, &ticks[i + 1])) {
-            break;
-        }
-        let Some(input) = current.input() else { break };
-        inputs.push(Notation::Numpad.describe(input));
-    }
-    inputs.reverse();
-    json!({
+    let inputs = trails::history(log, ticks, index)
+        .into_iter()
+        .map(|key| Notation::Numpad.describe(key))
+        .collect::<Vec<_>>();
+    let mut example = json!({
         "sampleIndex": sample, "gameFrame": log.samples[sample as usize].frame,
         "inputFrame0": tick.mask.and_then(|_| tick.clock.checked_sub(1)),
         "relativeInputs": inputs,
-    })
+    });
+    if let Some(transition) = details.transition {
+        example["transitionSampleIndex"] = json!(transition);
+    } else if let Some(previous) = ticks[..index].last()
+        && previous.action.is_none()
+    {
+        let states = log.samples[previous.index..tick.index]
+            .chunk_by(|a, b| a.action[seat] == b.action[seat])
+            .take(4)
+            .map(|run| &run[0].action[seat])
+            .collect::<Vec<_>>();
+        example["previousClockStates"] = json!(states);
+    }
+    if let Some(offsets) = details.offsets {
+        example["freshPressOffsets"] = json!(offsets);
+        if let Some(offset) = details.matched_offset {
+            example["matchedInputOffset"] = json!(offset);
+        }
+    }
+    if let Some(state) = details.competing {
+        example["interveningState"] = json!(state);
+    }
+    example
 }
 
 pub(super) fn groups(
     log: &Log,
-    id: Option<u8>,
+    seat: usize,
     actions: &usage::Meter,
     ticks: &[Tick<'_>],
 ) -> Vec<Value> {
     let mut groups = Vec::new();
+    let id = log.characters.map(|ids| ids[seat]);
     if ticks.first().is_none_or(|t| t.sample.observed.is_none()) {
         return groups;
     }
@@ -173,11 +342,17 @@ pub(super) fn groups(
         let mut counts = BTreeMap::<_, (usize, Vec<Value>)>::new();
         for &sample in &row.indices {
             let index = ticks.partition_point(|t| t.index <= sample as usize) - 1;
-            let evidence = identify(log, &family, id, ticks, index);
+            let mut details = Details::default();
+            let evidence = identify(log, seat, &family, ticks, index, &mut details);
+            let unresolved = matches!(evidence, Evidence::Unresolved(_));
             let (starts, examples) = counts.entry(evidence).or_default();
             *starts += 1;
             if examples.len() < MAX_EXAMPLES {
-                examples.push(example(log, sample, ticks, index));
+                let mut ex = example(log, seat, sample, ticks, index, details);
+                if unresolved && let Some(pattern) = trails::pattern(log, &family, ticks, index) {
+                    ex["observedPattern"] = json!(pattern);
+                }
+                examples.push(ex);
             }
         }
         for (evidence, (starts, examples)) in counts {
@@ -186,8 +361,16 @@ pub(super) fn groups(
                 "omittedExamples": starts - examples.len(), "examples": examples,
             });
             match evidence {
-                Evidence::Previous(parent, name) => {
-                    group["basis"] = json!("previousState");
+                Evidence::Previous {
+                    parent,
+                    name,
+                    shared,
+                } => {
+                    group["basis"] = if shared {
+                        json!("sharedClockRoute")
+                    } else {
+                        json!("previousState")
+                    };
                     group["previousState"] = json!(parent);
                     group["previousMove"] = json!(name);
                 }
@@ -199,6 +382,11 @@ pub(super) fn groups(
                     group["basis"] = json!("diagonalPress");
                     group["pressInput"] = json!(press);
                     group["startInput"] = json!(input);
+                }
+                Evidence::Edge(press, matched) => {
+                    group["basis"] = json!("buttonEdge");
+                    group["pressInput"] = json!(press);
+                    group["matchedInput"] = json!(matched);
                 }
                 Evidence::Unresolved(reason) => {
                     group["basis"] = json!("unresolved");

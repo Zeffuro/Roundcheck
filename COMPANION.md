@@ -16,6 +16,10 @@ Zoom in and open **Frame** to see likely hitstun and blockstun from observed act
 
 Open **Guard** to compare each player's next recorded action and the first HP drop within 15 game frames of the last guard loop. Choose a row to jump there. Missing or conflicting frames can shorten the comparison. These observations alone cannot confirm a punish or frame advantage.
 
+Choose **Data** on a Guard row to see the opposing move's listed advantage on block. Positive numbers favor that player. Dustloop values assume the move was blocked and can differ with the patch, spacing, active frame and cancels. The movement comparison shows when each player actually walked or entered an idle stance. The log does not capture when each player first had control. Try the suggested normals in training mode to check their reach and timing.
+
+In **Activity → Moves**, choose **Variants** when available. Select a row to inspect the recorded inputs and preceding moves. **Unresolved** filters to ambiguous starts. A question mark flags an input pattern or a conflicting reading that could not identify the variant. Inputs here use facing-relative numpad notation with repeated holds collapsed. Tick offsets count back from the recorded start. Full match JSON includes both players' evidence.
+
 ## Trends
 
 Select **Session summary** in Library or **Latest session** in Trends. The newest local replay date sets the session, even if those matches still need logs. The other filters stay in effect. Each topic shows the most frequent group with an eligible example.

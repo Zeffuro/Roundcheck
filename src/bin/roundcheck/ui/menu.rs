@@ -355,13 +355,16 @@ pub(super) fn help(action: Action) -> Option<&'static str> {
         }
         Menu(Kind::Encoder) => settings_view::ENCODER_HINT,
         Review(review::Change::Expand(_)) => "Show or hide the games in this set.",
-        Review(review::Change::Exchange(_)) => "HP loss can include chip damage and self-damage.",
+        Review(review::Change::Exchange(_)) => "Jump to this sample and zoom in on the exchange.",
         CopyFeedback(false) => "Copies a summary without names, profiles or notes.",
         CopyFeedback(true) => "Includes your notes. Check them before sharing.",
         PreviewAudio => "Play the recording's audio. New previews start muted.",
         Action::Quality(_) => "High at 60 fps is recommended for frame review.",
         Clip(clip::Change::Save) => "Three seconds before and five after. Names may be visible.",
         Review(review::Change::Markers) => "Cycle timeline pins between P1, P2 and both players.",
+        Review(review::Change::Variants) => {
+            "Review facing-relative inputs and routes. ? means the variant remains unresolved."
+        }
         Review(review::Change::Group) => "Group nearby games with the same known rival and patch.",
         Review(review::Change::Pin) => "Pin to compare in Trends. Recording checks stay separate.",
         Review(review::Change::Offset(_)) => {
@@ -369,7 +372,7 @@ pub(super) fn help(action: Action) -> Option<&'static str> {
         }
         Review(review::Change::Loop) => "Set start and end at two different video positions.",
         Review(review::Change::Pane(review::Pane::Guard)) => {
-            "Compare both players after guard. Select a row to review the exchange."
+            "Jump to a guard exit. Data shows listed advantage and recorded movement."
         }
         Review(review::Change::Pane(review::Pane::Frame)) => {
             "Reference timings may differ from this replay patch."

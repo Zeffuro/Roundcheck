@@ -228,9 +228,13 @@ fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
                 [x + 65 * i as i32, 191, 61, 28],
                 title,
                 Act(Change::Source(s)),
-                s == src,
+                s == src && !a.review.variants,
             )
         }
+    }
+    if a.review.variants && slot.is_some() && a.log.is_some() {
+        variants::paint(a, c, x, bottom);
+        return;
     }
     let data = &a.meter.data;
     let (rows, len, unit) = match src {
@@ -281,6 +285,14 @@ fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
             "No entries. Check the other sources.",
             15,
             TEXT,
+        );
+    }
+    let count = a.meter.variants[seat].len();
+    if slot.is_some() && count > 0 && src == Source::Observed {
+        c.quiet(
+            [x + 218, 222, 102, 29],
+            &format!("Variants {count}"),
+            Act(Change::Variants),
         );
     }
     let capture = a.linked_log().and_then(|log| log.capture);

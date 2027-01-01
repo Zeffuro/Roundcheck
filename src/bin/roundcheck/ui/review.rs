@@ -1,7 +1,9 @@
 use super::*;
+pub(super) mod advantage;
 pub(super) mod guard;
 mod move_ref;
 mod panel;
+mod variants;
 pub(super) use move_ref::MoveRef;
 pub(super) use panel::paint;
 
@@ -26,6 +28,8 @@ pub(super) enum Pane {
 pub(super) enum Change {
     Back,
     Pin,
+    Variants,
+    Unresolved(bool),
     OnlyPins,
     Group,
     Expand(usize),
@@ -58,6 +62,8 @@ pub(super) struct Session {
     pub capture_locked: bool,
     pub source: &'static str,
     pane: Pane,
+    variants: bool,
+    unresolved_only: bool,
     pinned: Option<MoveRef>,
     seat: usize,
     first: usize,
@@ -206,6 +212,7 @@ impl Session {
     }
     pub fn choose_player(&mut self, seat: usize) {
         self.pinned = None;
+        self.unresolved_only = false;
         self.seat = seat;
         self.first = 0;
     }
@@ -231,6 +238,11 @@ impl App {
         let r = &mut self.review;
         match change {
             Back => {
+                if self.tab == Section::FrameLog && r.variants {
+                    r.variants = false;
+                    r.first = 0;
+                    return Ok(());
+                }
                 if self.tab == Section::FrameLog && r.close_reference() {
                     return Ok(());
                 }
@@ -295,11 +307,27 @@ impl App {
                 if r.close_reference() && p == r.pane {
                     return Ok(());
                 }
+                r.variants = false;
                 r.pane = p;
                 r.first = 0
             }
             Seat(i) => r.choose_player(i),
+            Unresolved(only) => {
+                if r.variants {
+                    r.unresolved_only = only;
+                    r.first = 0;
+                }
+            }
+            Variants => {
+                if r.pane == self::Pane::Activity {
+                    r.variants = !r.variants;
+                    r.unresolved_only = false;
+                    r.first = 0;
+                    r.pinned = None;
+                }
+            }
             Source(s) => {
+                r.variants = false;
                 r.pinned = None;
                 self.meter.source = s;
                 r.first = 0

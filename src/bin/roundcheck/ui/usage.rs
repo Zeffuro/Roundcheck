@@ -99,6 +99,7 @@ pub(super) struct Meter {
     pub(super) source: Source,
     pub(super) data: log::usage::Summary,
     pub(super) guards: [log::guard::History; 2],
+    pub(super) variants: [Vec<log::moves::evidence::Trace>; 2],
     stream_frame: Option<u32>,
     pub(super) ranked_drops: [Vec<usize>; 2],
 }
@@ -123,6 +124,7 @@ impl Meter {
         Self {
             source,
             guards: log::guard::analyze(log, &data.health),
+            variants: [0, 1].map(|p| log::moves::evidence::timeline(log, p, &data.actions[p])),
             data,
             ranked_drops,
             stream_frame: None,

@@ -14,6 +14,46 @@ fn row(input: &str) -> Move {
 }
 
 #[test]
+fn block_reference_can_survive_a_missing_start_without_inventing_a_phase() {
+    let mut log = observed(7);
+    for s in &mut log.samples[2..] {
+        s.action[0] = "NmlAtk6A".into();
+    }
+    log.samples[1].observed.as_mut().unwrap().clocks = [2, 2];
+    let mut six_p = row("6P");
+    six_p.on_block = "-14".into();
+    let rows = [six_p];
+    let check = |log: &log::Log| block_command(log, 0, 5, Some(&rows)).unwrap().1;
+    assert_eq!(check(&log).as_deref(), Some("-14"));
+    assert!(inspect(&log, 0, 5, Some(&rows)).status(5).is_none());
+    log.samples[4].observed.as_mut().unwrap().clocks = [5, 5];
+    log.samples[4].action[0] = "CmnActStand".into();
+    assert!(check(&log).is_none());
+}
+
+#[test]
+fn block_reference_suppresses_variant_and_install_ambiguity() {
+    let mut log = observed(4);
+    let mut dipper = row("236K");
+    dipper.on_block = "-19 [-14]".into();
+    let rows = [dipper];
+    log.samples[2].action[0] = "StunDipper".into();
+    let check = |log: &log::Log| block_command(log, 0, 2, Some(&rows)).unwrap().1;
+    assert_eq!(check(&log).as_deref(), Some("-19 [-14]"));
+    log.samples[1].action[0] = "DragonInstall".into();
+    assert!(check(&log).is_none());
+    log.samples[2].action[0] = "NmlAtk5E".into();
+    let mut dust = row("5D");
+    dust.on_block = "-15".into();
+    assert!(
+        block_command(&log, 0, 2, Some(&[dust]))
+            .unwrap()
+            .1
+            .is_none()
+    );
+}
+
+#[test]
 fn reaction_cues_are_state_specific_and_independent_of_damage() {
     let mut log = observed(4);
     for (i, pose) in ["High", "Mid", "Crouch", "Air"].into_iter().enumerate() {

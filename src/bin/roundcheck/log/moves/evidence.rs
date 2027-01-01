@@ -1,4 +1,7 @@
+#[cfg(test)]
+mod variant_tests;
 mod variants;
+pub(crate) use variants::trails::{Trace, timeline};
 
 use super::{fighter_name, hint, label};
 use crate::{
@@ -278,7 +281,7 @@ fn report(log: &Log, seat: usize, actions: &usage::Meter, book: Option<&[Move]>)
             "starts": row.indices.len(), "examples": examples,
         }));
     }
-    let variants = variants::groups(log, id, actions, &ticks);
+    let variants = variants::groups(log, seat, actions, &ticks);
     json!({
         "seat": seat + 1, "fighter": fighter, "characterId": id, "hasDustloop": book.is_some(),
         "variantGroups": variants,

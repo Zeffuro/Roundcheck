@@ -246,22 +246,23 @@ pub(super) fn unique<'a>(
     }
     Some(row)
 }
+pub(super) fn field(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty()
+        || s.len() > 40
+        || !s.contains(|c: char| c.is_ascii_digit())
+        || !s
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +~-[](),.×÷−±/".contains(c))
+    {
+        "?".to_owned()
+    } else {
+        s.replace('/', " or ")
+    }
+}
+
 pub(super) fn frame_data(rows: &[crate::moves::Move], label: &str) -> Option<String> {
     let row = unique(rows, label)?;
-    let field = |raw: &str| {
-        let s = raw.trim();
-        if s.is_empty()
-            || s.len() > 40
-            || !s.contains(|c: char| c.is_ascii_digit())
-            || !s
-                .chars()
-                .all(|c| c.is_ascii_digit() || " +~-[](),.×÷−±/".contains(c))
-        {
-            "?".to_owned()
-        } else {
-            s.replace('/', " or ")
-        }
-    };
     Some(format!(
         "Startup {}    Active {}    Recovery {}    On block {}",
         field(&row.startup),
@@ -391,7 +392,26 @@ pub(super) fn render(app: &Match, include_notes: bool) -> String {
                     let _ = writeln!(out, "    Dustloop    {data}");
                 }
             }
-            super::review::guard::summary(log, &app.meter.guards[i], i, &mut out);
+            let variants = &app.meter.variants[i];
+            if !variants.is_empty() {
+                let pending = variants.iter().filter(|v| v.unresolved).count();
+                let _ = writeln!(
+                    out,
+                    "P{}    {} tracked move variants, {} unresolved. Facing-relative inputs and routes alone cannot confirm execution.",
+                    i + 1,
+                    variants.len(),
+                    pending
+                );
+                for v in variants.iter().filter(|v| v.unresolved).take(3) {
+                    let s = &log.samples[v.sample_index as usize];
+                    let _ = writeln!(
+                        out,
+                        "  f{}    {}    {}    Inputs {}",
+                        s.frame, v.family, v.evidence, v.relative_inputs
+                    );
+                }
+            }
+            super::review::guard::summary(app, log, i, &mut out);
             let h = &app.meter.data.health[i];
             if h.available {
                 let _ = writeln!(

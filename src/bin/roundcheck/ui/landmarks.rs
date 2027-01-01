@@ -4,7 +4,7 @@ mod background;
 mod data;
 mod notes;
 mod phase;
-pub(super) use phase::meter;
+pub(super) use phase::{block_command, meter};
 #[cfg(test)]
 mod tests;
 

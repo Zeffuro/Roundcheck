@@ -21,7 +21,7 @@ impl Session {
     }
 }
 
-fn seat_name(log: &log::Log, chars: &[String; 2], seat: usize) -> Option<&'static str> {
+pub(super) fn seat_name(log: &log::Log, chars: &[String; 2], seat: usize) -> Option<&'static str> {
     let name = crate::roster::packed(usize::from(*log.characters?.get(seat)?))?;
     (chars[seat] == name).then_some(name)
 }
@@ -91,6 +91,10 @@ impl MoveRef {
                     .filter(|t| row.indices.binary_search(&t.index).is_ok());
                 Some(current.unwrap_or(self))
             }
+            Pane::Guard if self.seat != review.seat => {
+                let exit = advantage::find(&meter.guards[review.seat], self.index as usize)?;
+                (advantage::target(log, exit, self.seat) == Some(self)).then_some(self)
+            }
             Pane::Frame if Self::frame(log, self.seat, sample) == Some(self) => Some(Self {
                 index: sample as u32,
                 ..self
@@ -119,6 +123,7 @@ impl MoveRef {
         let back = match a.review.pane {
             Pane::Activity => "Back to Activity",
             Pane::Frame => "Back to Frame",
+            Pane::Guard => "Back to Guard",
             _ => return false,
         };
         let i = self.index as usize;
@@ -147,6 +152,9 @@ impl MoveRef {
             c.label(x, 193, 320, "Move reference unavailable", -18, TEXT);
             c.label(x, 224, 320, "Character could not be verified.", 15, WARNING);
             return true;
+        }
+        if a.review.pane == Pane::Guard {
+            return advantage::detail(a, log, self, c, x);
         }
         let detail = landmarks::meter(a, log, seat, i);
         let book = a.reference.book(seat);
@@ -212,7 +220,7 @@ impl MoveRef {
     }
 }
 
-fn freshness(book: Option<&Book>) -> &'static str {
+pub(super) fn freshness(book: Option<&Book>) -> &'static str {
     match book {
         None => "No reference loaded",
         Some(b) if b.expired => "Dustloop (stale cache)",

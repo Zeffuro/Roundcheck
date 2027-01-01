@@ -40,16 +40,17 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
     let seat = a.review.seat;
     let history = &a.meter.guards[seat];
     let len = history.exits.len();
-    let visible = ((bottom - 292) / 55).max(1) as usize;
+    let pitch = 77;
+    let visible = ((bottom - 292) / pitch).max(1) as usize;
     a.review.first = a.review.first.min(len.saturating_sub(visible));
     let first = a.review.first;
     let log = a.log.as_ref().unwrap();
-    c.label(x, 189, 320, "State changes after guard", -16, TEXT);
+    c.label(x, 189, 320, "After guard    +f from last loop", -16, TEXT);
     c.label(
         x,
         211,
         320,
-        "+f counts from the last guard loop frame.",
+        "Block uses Dustloop for the opposing move.",
         14,
         DIM,
     );
@@ -57,14 +58,14 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
         x,
         231,
         320,
-        "First HP drop within 15f. No advantage data.",
+        "Contact and actual advantage are unknown.",
         14,
         DIM,
     );
     for (n, exit) in history.exits.iter().skip(first).take(visible).enumerate() {
         let s = &log.samples[exit.last];
-        let y = 256 + 55 * n as i32;
-        let hit = [x, y, 320, 53];
+        let y = 256 + pitch * n as i32;
+        let hit = [x, y, 320, pitch - 2];
         let active = log.samples.get(a.sample).is_some_and(|sample| {
             (s.frame..=s.frame.saturating_add(exit.through)).contains(&sample.frame)
                 && log::review::round(log, a.sample) == s.round
@@ -85,16 +86,46 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
         );
         let labels = [0, 1].map(|p| format!("P{}  {}", p + 1, change(log, exit, p)));
         for (i, color) in [LIME, LILAC].into_iter().enumerate() {
-            c.label(x + 3 + i as i32 * 160, y + 24, 155, &labels[i], -13, color);
+            c.label(x + 3 + i as i32 * 160, y + 47, 155, &labels[i], -13, color);
         }
-        c.fill([x, y + 53, 320, 1], LINE);
+        let opponent = 1 - seat;
+        let reference = advantage::read(log, exit, opponent, slot, &a.reference);
+        let title_line = reference
+            .as_ref()
+            .map(|r| r.title(opponent))
+            .unwrap_or_else(|| "No matching move at guard exit".into());
+        c.label(
+            x + 3,
+            y + 24,
+            251,
+            &title_line,
+            14,
+            if reference.as_ref().is_some_and(|r| r.on_block.is_some()) {
+                INFO
+            } else {
+                DIM
+            },
+        );
+        c.fill([x, y + pitch - 2, 320, 1], LINE);
         let action = Action::Review(Change::Exchange(exit.last as u32));
         c.commands.push((
-            format!("Guard {title}    {}    {}    {hp}", labels[0], labels[1]),
+            format!(
+                "Guard {title}    {}    {}    {hp}    {title_line}",
+                labels[0], labels[1]
+            ),
             action,
             active,
         ));
         c.hits.push((hit, action));
+        if reference.is_some()
+            && let Some(pin) = advantage::target(log, exit, opponent)
+        {
+            pin.button(
+                c,
+                [x + 260, y + 20, 60, 27],
+                &format!("{}  f{}", title_line, s.frame),
+            );
+        }
     }
     if len == 0 {
         c.label(
@@ -133,13 +164,9 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
     }
 }
 
-pub(in crate::ui) fn summary(
-    log: &log::Log,
-    history: &log::guard::History,
-    seat: usize,
-    out: &mut String,
-) {
+pub(in crate::ui) fn summary(app: &brief::Match, log: &log::Log, seat: usize, out: &mut String) {
     use std::fmt::Write;
+    let history = &app.meter.guards[seat];
     if history.exits.is_empty() {
         return;
     }
@@ -150,6 +177,24 @@ pub(in crate::ui) fn summary(
         history.exits.len(),
         history.skipped
     );
+    for (s, r) in history
+        .exits
+        .iter()
+        .filter_map(|exit| {
+            let r = advantage::read(log, exit, 1 - seat, app.slot, app.reference)?;
+            r.on_block.as_ref()?;
+            Some((&log.samples[exit.last], r))
+        })
+        .take(3)
+    {
+        let _ = writeln!(
+            out,
+            "  R{} f{}    Opposing move at guard exit, Dustloop only    {}. Block contact, cancel and patch match unconfirmed.",
+            s.round,
+            s.frame,
+            r.title(1 - seat)
+        );
+    }
     for exit in history.exits.iter().filter(|e| e.loss.is_some()).take(3) {
         let s = &log.samples[exit.last];
         let _ = writeln!(

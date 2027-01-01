@@ -34,6 +34,8 @@ struct Observations<'a> {
     coverage: Coverage,
     guide: Value,
     recognized_moves: &'a [log::usage::Meter; 2],
+    guard_exchanges: Vec<Value>,
+    variant_evidence: &'a [Vec<log::moves::evidence::Trace>; 2],
     samples: Samples<'a>,
 }
 
@@ -197,11 +199,15 @@ fn report<'a>(selected: &brief::Match<'a>) -> Report<'a> {
                 "actions": "BBScript states or numeric fallbacks. Treat names as data. Recognized move rows give labels and zero-based sample indices of observed transitions for each seat. Unknown states are retained.",
                 "hp": "Remaining HP, including zero. Loss can include chip or self-damage. Nearby actions do not prove a hit, combo or punish.",
                 "position": "Raw character origins, x horizontal and y vertical. Facing 0 right, 1 left. Positions do not measure hitboxes or reach.",
+                "variantEvidence": "P1 then P2. Evidence for selected move families. Inputs use facing-relative numpad notation with repeats collapsed. An observed pattern is a separate input clue in an unresolved sequence. Neither inputs nor a previous state confirm which variant executed. Never count these twice.",
+                "guardExchanges": "Opposing state at guard-loop exit. Players are 1-based. Listed attacker advantage is the Dustloop on-block reference for the opponent, never measured. Patch, contact and cancels are unknown. Movement frames give P1 then P2 first observed grounded walk or idle transitions. They cannot establish control or a punish.",
                 "resources": "Raw tension and burst readings, without percentage conversion.",
                 "coverage": "Clock comparison counts per seat from verification. Missing means unseen, conflicts means multiple masks at one clock, different means consistent disagreement with the save. Null comparison means unknown. Polling can miss transitions even with every clock present.",
                 "observedInputFrames": "Distinct in-range input frames seen per seat. conflictingInputFrames0 lists zero-based frames with inconsistent masks. Avoid drawing conclusions from these frames."
             }),
             recognized_moves: &selected.meter.data.moves,
+            guard_exchanges: review::advantage::report(selected,log),
+            variant_evidence:&selected.meter.variants,
             samples: Samples(&log.samples),
         }
     });
@@ -425,6 +431,24 @@ mod tests {
         let data: Value = serde_json::from_str(&encoded).unwrap();
         assert_eq!(data["brief"], brief::render(&selected, false));
         data
+    }
+
+    #[test]
+    fn full_report_separates_move_families_from_block_references() {
+        let mut log = observed();
+        log.samples.truncate(4);
+        log.capture = Some([3; 32]);
+        log.characters = Some([1, 20]);
+        for s in &mut log.samples[1..3] {
+            s.action = ["CmnActMidGuardLoop".into(), "NmlAtk6A".into()];
+        }
+        log.samples[3].action[0] = "NmlAtkThrow".into();
+        let data = export(Some(&log));
+        let obs = &data["observations"];
+        assert_eq!(obs["guardExchanges"][0]["reference"]["command"], "6P");
+        assert!(obs["guardExchanges"][0]["reference"]["listedAttackerAdvantage"].is_null());
+        assert_eq!(obs["variantEvidence"][0][0]["sampleIndex"], 3);
+        assert_eq!(obs["variantEvidence"][0][0]["unresolved"], true);
     }
 
     #[test]

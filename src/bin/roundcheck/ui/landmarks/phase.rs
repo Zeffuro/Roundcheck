@@ -171,6 +171,59 @@ pub(in crate::ui) fn meter(a: &App, log: &log::Log, seat: usize, i: usize) -> Me
     inspect(log, seat, i, rows)
 }
 
+fn after_install(log: &log::Log, seat: usize, start: usize) -> bool {
+    let sample = &log.samples[start];
+    let name = sample.action[seat].as_str();
+    matches!(
+        name,
+        "StunEdge1"
+            | "StunEdge2"
+            | "AirStunEdge1"
+            | "AirStunEdge2"
+            | "VaporThrustC"
+            | "VaporThrustD"
+            | "AirVaporThrustC"
+            | "AirVaporThrustD"
+            | "StunDipper"
+            | "FadulArc"
+            | "Diaekura"
+            | "SacredEdge"
+            | "RideTheLightning"
+            | "AirRideTheLightning"
+    ) && log.samples[..start]
+        .iter()
+        .rev()
+        .take_while(|s| s.round == sample.round)
+        .any(|s| s.action[seat] == "DragonInstall")
+}
+
+// A stable named move can identify a reference even when its startup clock is missing.
+pub(in crate::ui) fn block_command(
+    log: &log::Log,
+    seat: usize,
+    i: usize,
+    rows: Option<&[Move]>,
+) -> Option<(String, Option<String>)> {
+    let state = &log.samples[i].action[seat];
+    let id = log.characters?[seat];
+    let (label, allowed) = if state == "NmlAtk5CFar_2nd" {
+        let detail = inspect(log, seat, i, rows);
+        (detail.label, detail.has_reference)
+    } else {
+        let label = data::move_label(Some(id), state)?;
+        let command = label.split("  ").next()?;
+        let known =
+            !command.contains(['X', '/']) && state != "NmlAtk5E" && !after_install(log, seat, i);
+        (command.into(), known)
+    };
+    let value = rows
+        .filter(|_| allowed && log::usage::consistent_action(&log.samples, seat, i))
+        .and_then(|rows| brief::unique(rows, &label))
+        .map(|m| brief::field(&m.on_block))
+        .filter(|value| value != "?");
+    Some((label, value))
+}
+
 fn inspect(log: &log::Log, seat: usize, i: usize, rows: Option<&[Move]>) -> Meter {
     let sample = &log.samples[i];
     let name = sample.action[seat].as_str();
@@ -248,28 +301,7 @@ fn inspect(log: &log::Log, seat: usize, i: usize, rows: Option<&[Move]>) -> Mete
             .get_or_insert_with(|| "Variant unknown".into());
         return meter;
     }
-    if matches!(
-        name,
-        "StunEdge1"
-            | "StunEdge2"
-            | "AirStunEdge1"
-            | "AirStunEdge2"
-            | "VaporThrustC"
-            | "VaporThrustD"
-            | "AirVaporThrustC"
-            | "AirVaporThrustD"
-            | "StunDipper"
-            | "FadulArc"
-            | "Diaekura"
-            | "SacredEdge"
-            | "RideTheLightning"
-            | "AirRideTheLightning"
-    ) && log.samples[..start]
-        .iter()
-        .rev()
-        .take_while(|s| s.round == sample.round)
-        .any(|s| s.action[seat] == "DragonInstall")
-    {
+    if after_install(log, seat, start) {
         meter.context = Some("After Dragon Install, variant unknown".into());
         return meter;
     }
