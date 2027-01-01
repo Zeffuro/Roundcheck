@@ -1,10 +1,11 @@
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+pub(crate) mod followups;
 pub mod guard;
 pub mod health;
 pub(crate) mod moves;
-mod retail;
+pub(crate) mod retail;
 pub mod review;
 pub mod usage;
 

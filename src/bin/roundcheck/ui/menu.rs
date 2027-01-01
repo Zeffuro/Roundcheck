@@ -361,6 +361,9 @@ pub(super) fn help(action: Action) -> Option<&'static str> {
         PreviewAudio => "Play the recording's audio. New previews start muted.",
         Action::Quality(_) => "High at 60 fps is recommended for frame review.",
         Clip(clip::Change::Save) => "Three seconds before and five after. Names may be visible.",
+        Review(review::Change::Flags) => {
+            "Inspect movement and cancel flags. Meter, contact and move-specific rules still apply."
+        }
         Review(review::Change::Markers) => "Cycle timeline pins between P1, P2 and both players.",
         Review(review::Change::Variants) => {
             "Review facing-relative inputs and routes. ? means the variant remains unresolved."

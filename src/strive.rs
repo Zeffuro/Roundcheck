@@ -38,7 +38,49 @@ pub const TIMING_COLUMNS: &str = concat!(
     ",p2_action_time,p2_hitstop,p2_enable_flags,p2_blockstun,p2_hitstun",
 );
 
+pub const CANCEL_COLUMNS: &str =
+    ",p1_attack_flags,p1_contact,p2_attack_flags,p2_contact,p1_routes,p2_routes";
+
+pub mod enable {
+    pub const WALK: u32 = 0x4;
+    pub const DASH: u32 = 0x8;
+    pub const BACK_WALK: u32 = 0x20;
+    pub const BACK_DASH: u32 = 0x40;
+    pub const JUMP: u32 = 0x100;
+    pub const AIR_JUMP: u32 = 0x400;
+    pub const AIR_DASH: u32 = 0x800;
+    pub const SPECIAL: u32 = 0x2000;
+    pub const GUARD: u32 = 0x1_0000;
+    pub const AIR_BACK_DASH: u32 = 0x4_0000;
+    pub const ROMAN_CANCEL: u32 = 0x80_0000;
+    pub const BURST: u32 = 0x8000_0000;
+}
+
+pub mod attack {
+    pub const CHAIN: u32 = 1;
+    pub const FLEX: u32 = 2;
+    pub const SPECIAL: u32 = 4;
+    pub const JUMP: u32 = 8;
+    pub const DASH: u32 = 0x40;
+    pub const OVERDRIVE: u32 = 0x200;
+    pub const AIR_DASH: u32 = 0x1000;
+    pub const AIR_BACK_DASH: u32 = 0x2000;
+}
+
+pub mod skills {
+    pub const TABLE: usize = 0x109a0;
+    pub const COUNT: usize = 0x1abdc;
+    pub const CAPACITY: usize = 180;
+    pub const STRIDE: usize = 0x230;
+    pub const ACTIVE: usize = 0x1cc;
+    pub const CHAIN: u32 = 1;
+    pub const FLEX: u32 = 0x10;
+}
+
 pub mod player {
+    pub const ATTACK_FLAGS: usize = 0x637c;
+    pub const CONTACT_FLAGS: usize = 0x3a0;
+    pub const CONTACT: u32 = 0x20;
     pub const NORMAL_ATTACK: u32 = 0x1000;
     pub const ACTION_TIME: usize = 0x1cc;
     pub const HITSTOP: usize = 0x288;

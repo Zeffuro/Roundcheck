@@ -1,9 +1,47 @@
 use super::{Log, MAX_SAMPLES, Sample, Serialize};
 
-use roundcheck::strive::{TIMING_COLUMNS, player};
+use roundcheck::strive::{CANCEL_COLUMNS, TIMING_COLUMNS, attack, player};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Cancel {
+    pub attack_flags: u32,
+    pub contact: bool,
+    pub matched_routes: Option<u32>,
+}
+
+impl Cancel {
+    pub fn flags(self) -> Vec<&'static str> {
+        let mut result = Vec::new();
+        if let Some(matches) = self.matched_routes {
+            if matches & attack::CHAIN != 0 {
+                result.push("Chain");
+            }
+            if matches & attack::FLEX != 0 {
+                result.push("Flex");
+            }
+        } else {
+            result.push("Routes unknown");
+        }
+        for (bit, label) in [
+            (attack::SPECIAL, "Special"),
+            (attack::JUMP, "Jump"),
+            (attack::DASH, "Dash"),
+            (attack::OVERDRIVE, "Super"),
+            (attack::AIR_DASH, "Air dash"),
+            (attack::AIR_BACK_DASH, "Air backdash"),
+        ] {
+            if self.attack_flags & bit != 0 {
+                result.push(label);
+            }
+        }
+        result
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Timing {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<Cancel>,
     pub action_time: u32,
     pub hitstop: u32,
     pub enable_flags: u32,
@@ -18,6 +56,7 @@ impl Timing {
 
     fn read<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
         let t = Self {
+            cancel: None,
             action_time: fields.next()?.parse().ok()?,
             hitstop: fields.next()?.parse().ok()?,
             enable_flags: fields.next()?.parse().ok()?,
@@ -121,13 +160,22 @@ impl Log {
     }
 }
 
-fn sample(line: &str, health: bool, named: bool, timed: bool) -> Option<Sample> {
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Resources,
+    Health,
+    Actions,
+    Timing,
+    Cancels,
+}
+
+fn sample(line: &str, format: Format) -> Option<Sample> {
     let mut fields = line.split(',');
     let mut values = [0i64; 18];
     for cell in &mut values {
         *cell = fields.next()?.parse().ok()?;
     }
-    let hp = if health {
+    let hp = if format != Format::Resources {
         match (fields.next()?, fields.next()?) {
             ("", "") => None,
             (a, b) => {
@@ -141,13 +189,41 @@ fn sample(line: &str, health: bool, named: bool, timed: bool) -> Option<Sample> 
     } else {
         None
     };
-    let names = if named {
+    let names = if !matches!(format, Format::Resources | Format::Health) {
         [fields.next()?, fields.next()?]
     } else {
         ["", ""]
     };
-    let timing = if timed {
-        Some([Timing::read(&mut fields)?, Timing::read(&mut fields)?])
+    let timing = if matches!(format, Format::Timing | Format::Cancels) {
+        let mut pair = [Timing::read(&mut fields)?, Timing::read(&mut fields)?];
+        if format == Format::Cancels {
+            for t in &mut pair {
+                t.cancel = Some(Cancel {
+                    matched_routes: None,
+                    attack_flags: fields.next()?.parse().ok()?,
+                    contact: match fields.next()? {
+                        "1" => true,
+                        "0" => false,
+                        _ => return None,
+                    },
+                });
+            }
+            for t in &mut pair {
+                let cancel = t.cancel.as_mut()?;
+                let value = fields.next()?;
+                if !value.is_empty() {
+                    let bits: u32 = value.parse().ok()?;
+                    if bits & !(attack::CHAIN | attack::FLEX) != 0
+                        || bits & !cancel.attack_flags != 0
+                        || (!cancel.contact && bits & attack::CHAIN != 0)
+                    {
+                        return None;
+                    }
+                    cancel.matched_routes = Some(bits);
+                }
+            }
+        }
+        Some(pair)
     } else {
         None
     };
@@ -203,14 +279,22 @@ fn sample(line: &str, health: bool, named: bool, timed: bool) -> Option<Sample> 
 pub(super) fn parse(text: &str) -> Result<Log, String> {
     let mut lines = text.lines();
     let header = lines.next().unwrap_or_default();
-    let timed = header.ends_with(TIMING_COLUMNS);
-    let base = header.strip_suffix(TIMING_COLUMNS).unwrap_or(header);
-    let (health, named) = match base.strip_prefix(HEADER) {
-        Some("") if !timed => (false, false),
-        Some(",p1_hp,p2_hp") if !timed => (true, false),
-        Some(",p1_hp,p2_hp,p1_bbs,p2_bbs") => (true, true),
+    const ACTIONS: &str = ",p1_hp,p2_hp,p1_bbs,p2_bbs";
+    let format = match header.strip_prefix(HEADER) {
+        Some("") => Format::Resources,
+        Some(",p1_hp,p2_hp") => Format::Health,
+        Some(ACTIONS) => Format::Actions,
+        Some(s) if s.strip_prefix(ACTIONS) == Some(TIMING_COLUMNS) => Format::Timing,
+        Some(s)
+            if s.strip_prefix(ACTIONS)
+                .and_then(|s| s.strip_prefix(TIMING_COLUMNS))
+                == Some(CANCEL_COLUMNS) =>
+        {
+            Format::Cancels
+        }
         _ => return Err("Unsupported Roundcheck observation header.".into()),
     };
+    let health = format != Format::Resources;
     let mut log = Log {
         tension_chart: !health,
         clock: if health {
@@ -224,7 +308,7 @@ pub(super) fn parse(text: &str) -> Result<Log, String> {
         if i >= MAX_SAMPLES {
             return Err("Too many observed samples.".into());
         }
-        let next = sample(line, health, named, timed)
+        let next = sample(line, format)
             .ok_or_else(|| format!("Invalid observation at line {}.", i + 2))?;
         if let Some(last) = log.samples.last() {
             if (next.round, next.frame) < (last.round, last.frame)

@@ -35,6 +35,8 @@ struct Observations<'a> {
     guide: Value,
     recognized_moves: &'a [log::usage::Meter; 2],
     guard_exchanges: Vec<Value>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    follow_ups: &'a [log::followups::FollowUp],
     variant_evidence: &'a [Vec<log::moves::evidence::Trace>; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     timing: Option<Timing<'a>>,
@@ -223,11 +225,14 @@ fn report<'a>(selected: &brief::Match<'a>) -> Report<'a> {
                 "variantEvidence": "P1 then P2. Evidence for selected move families. Inputs use facing-relative numpad notation with repeats collapsed. An observed pattern is a separate input clue in an unresolved sequence. Neither inputs nor a previous state confirm which variant executed. Never count these twice.",
                 "guardExchanges": "Opposing state at guard-loop exit. Players are 1-based. Listed attacker advantage is the Dustloop on-block reference for the opponent, never measured. Patch, contact and cancels are unknown. Movement frames give P1 then P2 first observed grounded walk or idle transitions. They cannot establish control or a punish.",
                 "timing": "Optional array aligned to samples, P1 then P2. action_time, hitstop and blockstun are engine counters. hitstun_raw can persist outside hitstun. Bit 4096 of enable_flags permits normal attacks. normalAttackFrames in guardExchanges lists P1 and P2 game frames with that bit enabled after lockout. Cancels, range and other actions may differ.",
+                "followUps": "Observed attack changes. precedingFlags describes the earlier move only. Chain and Flex each require at least one active move entry, which may be unrelated to the move that followed. Players are 1-based. Sample indices start at zero. Contact can mean hit or block. Flags do not establish which targets were legal, whether a cancel was used or whether another attack would work.",
+                "cancel": "Optional per-player timing field. attack_flags is the raw word. matched_routes uses bit 1 for chain with contact and bit 2 for flex, null for unreadable. enable_flags masks in decimal include special 8192, guard 65536, jump 256, dash 8, backdash 64, RC 8388608 and Burst 2147483648. These flags can be set during lockout or without enough meter.",
                 "resources": "Raw tension and burst readings, without percentage conversion.",
                 "coverage": "Clock comparison counts per seat from verification. Missing means unseen, conflicts means multiple masks at one clock, different means consistent disagreement with the save. Null comparison means unknown. Polling can miss transitions even with every clock present.",
                 "observedInputFrames": "Distinct in-range input frames seen per seat. conflictingInputFrames0 lists zero-based frames with inconsistent masks. Avoid drawing conclusions from these frames."
             }),
             recognized_moves: &selected.meter.data.moves,
+            follow_ups: &selected.meter.followups,
             guard_exchanges: review::advantage::report(selected,log),
             variant_evidence:&selected.meter.variants,
             timing: Timing::new(&log.samples),

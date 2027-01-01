@@ -14,6 +14,8 @@ For automatic menu selection use the English menus, default keyboard controls an
 
 Open **Frame** for each player’s hitstop and blockstun counters. **Normals** shows whether Strive enabled normal attacks. Older logs only have estimates from observed actions. Startup, active windows, gaps and recovery use the current move reference. Treat them as estimates. Conflicting actions and ambiguous variants can leave the timing blank.
 
+In **Frame**, choose **Flags & cancels** to inspect both players. **Previous** and **Next** jump to observed follow-ups. A Chain flag requires contact and a matching move entry. Flex can also appear on a whiff. Contact includes blocks. Flags describe the preceding attack and cannot confirm the exact cancel target. Check meter and character restrictions before trying a route.
+
 Open **Guard** to compare each player's next recorded action and the first HP drop within 15 game frames of the last guard loop. Choose a row to jump there. Missing or conflicting frames can shorten the comparison. These observations alone cannot confirm a punish or frame advantage.
 
 Choose **Data** on a Guard row to see the opposing move's listed advantage on block. Positive numbers favor that player. Dustloop values assume the move was blocked and can differ with the patch, spacing, active frame and cancels. The movement comparison shows when each player actually walked or entered an idle stance. When the log shows both players regaining normal attacks, **Normals** gives their measured difference. For example, P1 +3f means P1 regained normals three game frames earlier. Cancels, movement and other actions can become available at different times. Try the suggested normals in training mode to check their reach and timing.

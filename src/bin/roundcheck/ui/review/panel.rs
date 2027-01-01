@@ -379,7 +379,24 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
     let Some(s) = log.samples.get(a.sample) else {
         return;
     };
-    c.label(x, 154, 320, &units::gap(log, a.sample), 14, DIM);
+    if let Some(timing) = s.observed.as_ref().and_then(|o| o.timing) {
+        c.quiet(
+            [x + 180, 147, 140, 28],
+            if a.review.flags {
+                "Frame details"
+            } else {
+                "Flags & cancels"
+            },
+            Act(Change::Flags),
+        );
+        if a.review.flags {
+            flags::paint(a, log, timing, c, x, bottom);
+            return;
+        }
+        c.label(x, 154, 176, &units::gap(log, a.sample), 14, DIM);
+    } else {
+        c.label(x, 154, 320, &units::gap(log, a.sample), 14, DIM);
+    }
     let pitch = ((bottom - 230) / 2).clamp(112, 164);
     for (seat, color) in [LIME, LILAC].into_iter().enumerate() {
         let y = 180 + pitch * seat as i32;

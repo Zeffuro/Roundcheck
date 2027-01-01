@@ -1,5 +1,6 @@
 use super::*;
 pub(super) mod advantage;
+mod flags;
 pub(super) mod guard;
 mod move_ref;
 mod panel;
@@ -29,6 +30,7 @@ pub(super) enum Change {
     Back,
     Pin,
     Variants,
+    Flags,
     Unresolved(bool),
     OnlyPins,
     Group,
@@ -63,6 +65,7 @@ pub(super) struct Session {
     pub source: &'static str,
     pane: Pane,
     variants: bool,
+    flags: bool,
     unresolved_only: bool,
     pinned: Option<MoveRef>,
     seat: usize,
@@ -316,6 +319,11 @@ impl App {
                 if r.variants {
                     r.unresolved_only = only;
                     r.first = 0;
+                }
+            }
+            Flags => {
+                if r.pane == self::Pane::Frame {
+                    r.flags = !r.flags;
                 }
             }
             Variants => {

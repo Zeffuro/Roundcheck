@@ -1,6 +1,6 @@
 use super::{Game, Result, progress, queue};
 pub(super) mod overlay;
-use roundcheck::strive::{TIMING_COLUMNS, battle, player};
+use roundcheck::strive::{CANCEL_COLUMNS, TIMING_COLUMNS, battle, player};
 use serde_json::json;
 use std::{
     fs,
@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod routes;
 const LIMIT: u32 = 100_000;
 const CSV_HEADER: &str = "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p1_y,p1_face,p2_rec,p2_action_id,p2_x,p2_y,p2_face,p1_tension_raw,p1_burst_raw,p2_tension_raw,p2_burst_raw,p1_hp,p2_hp,p1_bbs,p2_bbs";
 
@@ -42,6 +43,9 @@ struct Player {
     action_time: i32,
     hitstop: i32,
     enable_flags: u32,
+    attack_flags: u32,
+    contact: bool,
+    routes: Option<u32>,
     blockstun: i32,
     hitstun: i32,
 }
@@ -82,6 +86,15 @@ impl Step {
                 p.action_time, p.hitstop, p.enable_flags, p.blockstun, p.hitstun
             )?;
         }
+        for p in &self.players {
+            write!(csv, ",{},{}", p.attack_flags, u8::from(p.contact))?;
+        }
+        for p in &self.players {
+            write!(csv, ",")?;
+            if let Some(bits) = p.routes {
+                write!(csv, "{bits}")?;
+            }
+        }
         writeln!(csv)
     }
 }
@@ -117,11 +130,18 @@ impl Game {
         if hp > 420 || facing > 1 || (action > 4096 && action != u32::MAX) {
             return Err("Unexpected player layout in offline replay".into());
         }
+        let attack_flags = self.counter(entity + player::ATTACK_FLAGS)?;
+        let contact = self.counter(entity + player::CONTACT_FLAGS)? & player::CONTACT != 0;
         Ok(Some(Player {
             mask,
             hp,
             action_time: self.counter(entity + player::ACTION_TIME)? as i32,
             hitstop: self.counter(entity + player::HITSTOP)? as i32,
+            attack_flags,
+            contact,
+            routes: routes::matching(attack_flags, contact, |offset| {
+                self.counter(entity + offset).ok()
+            }),
             enable_flags: self.counter(entity + player::ENABLE_FLAGS)?,
             blockstun: self.counter(entity + player::BLOCKSTUN)? as i32,
             hitstun: self.counter(entity + player::HITSTUN)? as i32,
@@ -184,7 +204,7 @@ impl Diagnostic {
         mut poll: impl FnMut() -> Result<Option<Step>>,
         mut report: impl FnMut([u32; 2]),
     ) -> Result<()> {
-        writeln!(csv, "{CSV_HEADER}{TIMING_COLUMNS}")?;
+        writeln!(csv, "{CSV_HEADER}{TIMING_COLUMNS}{CANCEL_COLUMNS}")?;
         if !total.iter().all(|n| (1..=LIMIT).contains(n)) {
             return Err("Replay length out of range".into());
         }
@@ -345,7 +365,7 @@ impl Log {
         let dest = root.join("observations").join(queue::id());
         fs::create_dir_all(&dest)?;
         let mut csv = Vec::new();
-        writeln!(csv, "{CSV_HEADER}{TIMING_COLUMNS}")?;
+        writeln!(csv, "{CSV_HEADER}{TIMING_COLUMNS}{CANCEL_COLUMNS}")?;
         for step in &self.steps {
             step.write_csv(&mut csv)?;
         }
@@ -566,6 +586,9 @@ mod tests {
             action_time: 0,
             hitstop: 0,
             enable_flags: 0,
+            attack_flags: 0,
+            contact: false,
+            routes: Some(0),
             blockstun: 0,
             hitstun: 0,
         };
@@ -652,7 +675,7 @@ mod tests {
         assert_eq!(csv.lines().count(), 5);
         assert_eq!(
             csv.lines().nth(3),
-            Some("1,1,2,1,2,9,0,0,1,2,9,-5,0,1,0,0,0,0,420,420,,,0,0,0,0,0,0,0,0,0,0")
+            Some("1,1,2,1,2,9,0,0,1,2,9,-5,0,1,0,0,0,0,420,420,,,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0")
         );
     }
 
@@ -666,9 +689,13 @@ mod tests {
         sample.players[1].bbs = state_name(&bytes).unwrap();
         sample.players[0].hitstop = 7;
         sample.players[1].enable_flags = player::NORMAL_ATTACK;
+        sample.players[0].attack_flags = 5;
+        sample.players[0].contact = true;
+        sample.players[0].routes = Some(1);
+        sample.players[1].routes = None;
         let mut csv = Vec::new();
         sample.write_csv(&mut csv).unwrap();
-        assert!(csv.ends_with(b",,Diaekura,0,7,0,0,0,0,0,4096,0,0\n"));
+        assert!(csv.ends_with(b",,Diaekura,0,7,0,0,0,0,0,4096,0,0,5,1,0,0,1,\n"));
         bytes[0] = 1;
         assert!(state_name(&bytes).is_none());
         bytes[0] = 0;
