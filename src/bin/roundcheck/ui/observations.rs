@@ -198,6 +198,7 @@ impl App {
 
     pub(super) fn set_log(&mut self, path: PathBuf, log: log::Log) {
         self.close_player();
+        self.review.reset();
         self.reference.reset_motions();
         self.meter = usage::Meter::new(&log);
         self.landmarks = landmarks::Cache::new(&log);
@@ -217,6 +218,9 @@ impl App {
     }
 
     pub(super) fn refresh_recording(&mut self) {
+        self.review.offset = self.linked_log().and_then(|l| l.capture).map_or(0, |key| {
+            video_offset(&self.slots[self.selected].review.video_offsets, key)
+        });
         self.recording_csv = self.log.as_ref().and_then(|log| {
             let id = log.replay_id.as_ref()?;
             let paths = self.observations.get(id).map_or(&[][..], Vec::as_slice);
@@ -279,14 +283,14 @@ impl App {
         if let Some(paths) = self.observations.get(id) {
             if let Some((path, log)) = find(id, paths) {
                 self.set_log(path, log);
-                self.status = "Saved frame log loaded. Open Feedback to review this match.".into();
+                self.status = "Verified log loaded. Enter opens Review.".into();
                 return;
             }
             self.observations.remove(id);
             self.facts.remove(id);
             self.status = "Saved frame log could not be verified. Showing replay inputs.".into();
         }
-        if self.log.as_ref().is_some_and(|l| l.replay_id.is_some()) {
+        if self.log.is_some() {
             self.log_path = None;
             self.log = None;
             self.sample = 0;

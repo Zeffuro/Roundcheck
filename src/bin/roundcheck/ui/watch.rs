@@ -115,6 +115,14 @@ impl App {
         }
     }
 
+    pub(super) fn open_startup_log(&mut self) {
+        if let Some(path) = self.on_start.take() {
+            match self.open_log(path) {
+                Ok(()) => self.tab = Section::FrameLog,
+                Err(e) => self.status = e,
+            }
+        }
+    }
     pub(super) fn poll(&mut self, hwnd: HWND) {
         let Some(rx) = &self.scan else { return };
         let result = match rx.try_recv() {
@@ -127,7 +135,8 @@ impl App {
         }
         self.scan = None;
         match result {
-            Ok((slots, n, (index, facts))) => {
+            Ok((mut slots, n, (index, facts))) => {
+                merge(&mut slots, &self.slots);
                 self.facts = facts;
                 self.observations = index;
                 let warning = if self.watcher.rescan {
@@ -294,9 +303,11 @@ fn discovery_waits_for_completed_new_and_reused_slots() {
     let mut before = next.clone();
     before[0].seat_frames = [555, 554];
     before[0].review.side = 1;
+    before[0].review.pinned = true;
     let mut updated = next;
     assert_eq!(merge(&mut updated, &before), 0);
     assert_eq!(updated[0].seat_frames, [555, 554]);
+    assert!(updated[0].review.pinned);
     assert_eq!(updated[0].review.side, 1);
     updated[0].detected_side = Some(0);
     before[0].review.result = 1;

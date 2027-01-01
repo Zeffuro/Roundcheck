@@ -7,6 +7,7 @@ use std::{cell::OnceCell, collections::HashMap};
 #[derive(Default)]
 pub(super) struct Reference {
     id: Option<usize>,
+    sort: Option<(usize, bool)>,
     request: Option<Receiver<Outcome<Book>>>,
     queued: Option<usize>,
     books: HashMap<usize, Book>,
@@ -50,6 +51,10 @@ impl Grid {
 }
 
 impl Reference {
+    pub fn sort_by(&mut self, i: usize) {
+        self.sort = Some((i, self.sort == Some((i, false))));
+        self.first = 0;
+    }
     pub fn reset_motions(&mut self) {
         self.usage = Default::default();
         self.pages = Default::default();
@@ -83,6 +88,9 @@ impl Reference {
         Some(&self.books.get(&self.seats[seat]?)?.rows)
     }
 
+    pub(super) fn book(&self, seat: usize) -> Option<&Book> {
+        self.books.get(&self.seats[seat]?)
+    }
     pub(super) fn lookup_label(&self) -> Option<&'static str> {
         if self.request.is_some() {
             return Some("Loading…");
@@ -268,7 +276,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
     c.label(
         x,
         84,
-        w - 142,
+        w - 279,
         state
             .id
             .and_then(roster::packed)
@@ -280,7 +288,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         x,
         128,
         w,
-        "Current Dustloop data may differ from your replay patch.",
+        &app.slots.get(app.selected).map_or_else(||"Current Dustloop data".into(),|s|format!("Replay v{}    Current Dustloop reference may differ    + separates super flash timing",s.version)),
         14,
         DIM,
     );
@@ -320,6 +328,16 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         return;
     }
     c.button(
+        [x + w - 265, 84, 135, 36],
+        if app.search.reference.is_empty() {
+            "Find move"
+        } else {
+            &app.search.reference
+        },
+        Action::Search(search::Mode::Reference),
+        false,
+    );
+    c.button(
         [x + w - 120, 84, 120, 36],
         "Refresh",
         Action::Moves(id, true),
@@ -334,6 +352,43 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
     let Some(book) = state.books.get(&id) else {
         return;
     };
+    let query = app.search.reference.trim().to_lowercase();
+    let mut rows: Vec<_> = book
+        .rows
+        .iter()
+        .filter(|m| {
+            query.is_empty()
+                || m.input.to_lowercase().contains(&query)
+                || m.name.to_lowercase().contains(&query)
+        })
+        .collect();
+    if let Some((i, reverse)) = state.sort {
+        rows.sort_by_cached_key(|m| {
+            let value = [
+                &m.input,
+                &m.name,
+                &m.startup,
+                &m.active,
+                &m.recovery,
+                &m.on_block,
+                &m.damage,
+            ][i];
+            let number = if i < 2 {
+                0
+            } else {
+                value
+                    .trim()
+                    .replace('−', "-")
+                    .parse::<i32>()
+                    .unwrap_or(i32::MAX)
+            };
+            (number, value.to_lowercase())
+        });
+        if reverse {
+            rows.reverse()
+        }
+    }
+    state.first = state.first.min(rows.len().saturating_sub(state.visible));
     let widths = [
         w * 15 / 100,
         w * 28 / 100,
@@ -366,6 +421,22 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
                     TEXT
                 },
             );
+            if header {
+                c.hits
+                    .push(([left, y - 6, width, 33], Action::SortReference(i)));
+                if let Some((j, reverse)) = state.sort
+                    && i == j
+                {
+                    c.label(
+                        left + width - 14,
+                        y,
+                        14,
+                        if reverse { "↓" } else { "↑" },
+                        13,
+                        INFO,
+                    );
+                }
+            }
             left += width;
         }
     };
@@ -376,8 +447,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         true,
     );
     let mut detail = None;
-    for (i, m) in book
-        .rows
+    for (i, m) in rows
         .iter()
         .skip(state.first)
         .take(state.visible)
@@ -425,10 +495,12 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         w - 207,
         &format!(
             "{}–{} of {}    {}",
-            state.first + 1,
-            (state.first + state.visible).min(book.rows.len()),
-            book.rows.len(),
-            if book.cached {
+            (state.first + 1).min(rows.len()),
+            (state.first + state.visible).min(rows.len()),
+            rows.len(),
+            if book.expired {
+                "Stale cache"
+            } else if book.cached {
                 "Cached"
             } else {
                 "From Dustloop"
@@ -437,18 +509,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         14,
         DIM,
     );
-    c.button(
-        [x + w - 203, y, 99, 34],
-        "Previous",
-        Action::Scroll(-(state.visible as i32)),
-        false,
-    );
-    c.button(
-        [x + w - 95, y, 95, 34],
-        "Next",
-        Action::Scroll(state.visible as i32),
-        false,
-    );
+    c.label(x + w - 203, y + 3, 203, "Select a column to sort", 14, DIM);
 }
 
 #[cfg(test)]
@@ -475,6 +536,7 @@ mod tests {
     fn book(input: &str) -> Book {
         Book {
             cached: true,
+            expired: false,
             rows: vec![Move {
                 input: input.into(),
                 name: String::new(),

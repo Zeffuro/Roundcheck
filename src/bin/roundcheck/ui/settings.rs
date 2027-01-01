@@ -29,7 +29,7 @@ impl Link {
     }
 }
 
-fn open_url(hwnd: HWND, url: &str) -> Outcome<()> {
+pub(super) fn open_url(hwnd: HWND, url: &str) -> Outcome<()> {
     let path: Vec<_> = url.encode_utf16().chain([0]).collect();
     let result = unsafe {
         ShellExecuteW(

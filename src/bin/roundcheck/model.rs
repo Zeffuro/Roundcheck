@@ -10,6 +10,10 @@ use std::{
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Review {
     #[serde(default)]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub video_offsets: Vec<([u8; 32], i32)>,
+    #[serde(default)]
     pub profiles: [Option<String>; 2],
     pub side: usize,
     #[serde(default = "legacy_manual")]
@@ -25,7 +29,21 @@ fn legacy_manual() -> bool {
     true
 }
 
+pub fn video_offset(offsets: &[([u8; 32], i32)], capture: [u8; 32]) -> i32 {
+    offsets
+        .iter()
+        .find(|(key, _)| *key == capture)
+        .map_or(0, |(_, frames)| (*frames).clamp(-300, 300))
+}
+
 impl Review {
+    pub fn set_offset(&mut self, capture: [u8; 32], frames: i32) {
+        self.video_offsets.retain(|(key, _)| *key != capture);
+        if frames != 0 {
+            self.video_offsets.push((capture, frames.clamp(-300, 300)));
+        }
+    }
+
     pub fn select_side(&mut self, side: usize) {
         if self.side != side && matches!(self.result, 1 | 2) {
             self.result = 3 - self.result;
@@ -299,14 +317,29 @@ mod tests {
         let mut slot = open();
         slot.update(|r| r.notes.push((35, "Check spacing".into())))
             .unwrap();
-        slot.update(|r| r.result = 1).unwrap();
-        let reloaded = open();
+        slot.update(|r| {
+            r.result = 1;
+            r.pinned = true;
+            r.set_offset([5; 32], -9);
+            r.set_offset([6; 32], 4);
+        })
+        .unwrap();
+        let mut reloaded = open();
+        assert!(reloaded.review.pinned);
+        assert_eq!(video_offset(&reloaded.review.video_offsets, [5; 32]), -9);
+        assert_eq!(video_offset(&reloaded.review.video_offsets, [7; 32]), 0);
+        assert!(reloaded.export().get("pinned").is_none());
+        assert!(reloaded.export().get("video_offsets").is_none());
+        reloaded.update(|r| r.set_offset([5; 32], 0)).unwrap();
+        assert_eq!(open().review.video_offsets, vec![([6; 32], 4)]);
         assert_eq!(reloaded.review.result, 1);
         assert_eq!(reloaded.review.notes, [(35, "Check spacing".into())]);
         assert_eq!(fs::read(&path).unwrap(), fixture(0));
         fs::write(&path, fixture(1)).unwrap();
         assert!(slot.inputs().is_err());
         assert!(open().review.notes.is_empty());
+        assert!(!open().review.pinned);
+        assert!(open().review.video_offsets.is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 

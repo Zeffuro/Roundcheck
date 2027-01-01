@@ -15,6 +15,14 @@ The optional preview test reads a local MP4 from `ROUNDCHECK_PREVIEW_VIDEO`. Run
 
 Run `python scripts/package.py` from the repository root to build the portable Windows ZIP and its SHA-256 checksum under `release`. It includes the optional direct player and dependency notices. The optional setup script downloads FFmpeg separately. To update it, verify Gyan's archive checksum, folder name, capture support and encoders together.
 
+Run `powershell.exe -NoProfile -File tests/accessibility.ps1` after a Windows debug build to check the native controls in an offscreen preview. Close any existing preview first.
+
+## Portable updates
+
+Settings checks the latest stable release on GitHub. Keep the Windows ZIP name, top-level files and version in sync with `ui/setup.rs`. The app checks GitHub's SHA-256 digest and the archive layout before offering to restart. Test from an extracted ZIP in a writable local folder. Development builds can check for updates.
+
+The previous installation stays in `.roundcheck-previous`. If replacement is interrupted, launch Roundcheck again. If the main executable is missing, run the copy in that backup folder. Keep both folders intact until recovery finishes. If recovery cannot verify every file, extract a fresh ZIP into another folder.
+
 ## Data updates
 
 The desktop checks [roster.json](data/roster.json) and [moves.json](data/moves.json) daily. Valid updates take effect on restart. Both files have embedded fallbacks. Append fighters in verified numeric replay ID order. Keep existing rows unchanged. Use `null` for missing mini artwork. Never infer IDs from website order. Changes to native playback require a build.

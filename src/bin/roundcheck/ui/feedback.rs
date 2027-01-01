@@ -83,8 +83,7 @@ pub(super) fn top_attempt(row: &crate::matching::UsageRow) -> String {
 impl App {
     pub(super) fn copy_feedback(&mut self, hwnd: HWND, notes: bool) -> Outcome<()> {
         clipboard::write(hwnd, &brief::prompt(self, notes)?)?;
-        self.status =
-            "Copied match summary and coaching questions. Paste into your preferred chat.".into();
+        self.status = "Coach summary copied.".into();
         Ok(())
     }
 }
@@ -123,7 +122,7 @@ fn summary(c: &mut Canvas, log: &log::Log, side: usize) {
         };
         format!("Observed    {outcome}  {}-{}", score[side], score[1 - side])
     } else {
-        "Result unconfirmed".into()
+        super::review::score_label(log, side)
     };
     let count = |seat| {
         if !review::has_names(log, seat) {
@@ -140,7 +139,7 @@ fn summary(c: &mut Canvas, log: &log::Log, side: usize) {
         count(side),
         count(1 - side)
     );
-    c.panel([30, 159, 212, 61], PANEL, LINE);
+    c.fill([30, 159, 212, 61], PANEL);
     c.label(44, 164, 188, &result, -16, TEXT);
     c.label(44, 189, 190, &uses, 14, DIM);
     if kos.is_empty() {
@@ -148,7 +147,7 @@ fn summary(c: &mut Canvas, log: &log::Log, side: usize) {
             260,
             177,
             c.w - 300,
-            "No confirmed KO transitions. Meter readings are available in Frame log.",
+            "No confirmed KOs. Check meter in Review.",
             15,
             DIM,
         );
@@ -173,7 +172,7 @@ fn summary(c: &mut Canvas, log: &log::Log, side: usize) {
         let meter = units::meter(state.tension_raw[side], state.burst_raw[side]);
         let x = 252 + n as i32 * width;
         let b = [x, 159, width - 10, 61];
-        c.panel(b, if inside(b, c.hover) { ACTIVE } else { PANEL }, LINE);
+        c.fill(b, if inside(b, c.hover) { HOVER } else { PANEL });
         c.label(x + 13, 164, width - 45, &title, -16, color);
         c.label(x + 13, 189, width - 30, &meter, 14, TEXT);
         c.center([x + width - 39, 165, 24, 24], "›", -18, color);
@@ -181,7 +180,7 @@ fn summary(c: &mut Canvas, log: &log::Log, side: usize) {
     }
 }
 
-fn nearby(log: &log::Log, moves: &log::usage::Meter, m: Moment) -> Option<String> {
+pub(super) fn nearby(log: &log::Log, moves: &log::usage::Meter, m: Moment) -> Option<String> {
     let (index, label) = moves
         .rows
         .iter()
@@ -201,7 +200,7 @@ fn nearby(log: &log::Log, moves: &log::usage::Meter, m: Moment) -> Option<String
     Some(format!("{short} f{frame}"))
 }
 
-fn lead_in(log: &log::Log, m: Moment) -> Option<u32> {
+pub(super) fn lead_in(log: &log::Log, m: Moment) -> Option<u32> {
     let frame = m.first.checked_sub(30)?;
     let index = log.samples[..m.index as usize]
         .iter()
@@ -244,9 +243,14 @@ fn losses(a: &App, c: &mut Canvas, s: &Slot, log: &log::Log) {
     }
     for (j, &m) in groups.iter().take(3).enumerate() {
         let y = 257 + j as i32 * 49;
-        let main = [30, y, w - 96, 42];
+        let clip = a.recording_csv.is_some();
+        let room = if clip { 80 } else { 0 };
+        let main = [30, y, w - 96 - room, 42];
         let over = inside(main, c.hover);
-        c.panel(main, if over { ACTIVE } else { PANEL }, LINE);
+        if over {
+            c.fill(main, HOVER);
+        }
+        c.fill([30, y + 42, w, 1], LINE);
         c.label(44, y + 8, 78, &format!("−{} HP", m.loss), -17, LILAC);
         let range = if m.first == m.last {
             format!("f{}", m.first)
@@ -276,15 +280,18 @@ fn losses(a: &App, c: &mut Canvas, s: &Slot, log: &log::Log) {
                 timeline::Notation::Numpad.observed(mask)
             ));
         }
-        c.label(309, y + 9, w - 456, &tags.join("      "), 15, DIM);
-        c.center([c.w - 195, y, 62, 42], "View  ›", -14, LIME);
-        c.hits.push((main, Action::LogJump(m.index)));
+        c.label(309, y + 9, w - 456 - room, &tags.join("      "), 15, DIM);
+        if clip {
+            c.quiet([c.w - 198, y, 74, 42], "Clip 8s", Action::ClipAt(m.index));
+        }
+        c.center([c.w - 195 - room, y, 62, 42], "View  ›", -14, LIME);
+        c.hits
+            .push((main, Action::Review(review::Change::Exchange(m.index))));
         if let Some(index) = lead_in(log, m) {
-            c.button(
+            c.quiet(
                 [c.w - 118, y, 88, 42],
                 "30f earlier",
-                Action::LogJump(index),
-                false,
+                Action::Review(review::Change::Exchange(index)),
             );
         }
     }
@@ -338,24 +345,22 @@ fn frequent(a: &App, c: &mut Canvas, s: &Slot, seat: usize, x: i32, w: i32) {
             Action::Jump(i)
         }
     };
-    c.panel([x, 409, w, 82], PANEL, LINE);
+    c.fill([x, 409, w, 1], LINE);
     c.label(x + 14, 414, w - 108, &title, -16, color);
     if frames.len() > 1 {
-        c.button(
+        c.quiet(
             [x + w - 85, 416, 72, 25],
             "Next  ›",
             jump(usage::jump_frame(frames, current)),
-            false,
         );
     }
     let step = ((w - 20) / 5).min(106);
     for (j, &i) in frames.iter().take(5).enumerate() {
         let f = observed.map_or(i, |(log, _)| log.samples[i as usize].frame);
-        c.button(
+        c.quiet(
             [x + 13 + j as i32 * step, 448, step - 6, 32],
             &format!("f{f}"),
             jump(i),
-            false,
         );
     }
 }
@@ -366,20 +371,23 @@ fn input_only(a: &App, c: &mut Canvas, s: &Slot) {
     let status = if let Some(error) = &a.input_error {
         error.clone()
     } else if a.preview {
-        "Preview uses synthetic inputs. Open a saved replay for a real review.".into()
+        "Preview only. Open a replay from Library.".into()
     } else {
         format!(
-            "Playing in Strive adds move states and HP. About {}:{:02} at 1x, plus loading. Saved logs reopen automatically.",
+            "Analyze in Strive for moves and HP. About {}:{:02} plus loading.",
             seconds / 60,
             seconds % 60
         )
     };
-    c.panel([30, 174, w, 210], PANEL, LINE);
-    c.label(52, 192, w - 44, "Start with your inputs", -20, TEXT);
+    c.fill([30, 174, w, 210], PANEL);
+    c.label(52, 192, w - 44, "Inputs only", -20, TEXT);
     c.label(
-        52,231,w-44,
-        "Choose a frame below to inspect a press. Inputs alone cannot confirm a move, hit or match result.",
-        15,DIM,
+        52,
+        231,
+        w - 44,
+        "Button presses alone cannot confirm moves, hits or the result.",
+        15,
+        DIM,
     );
     c.label(52, 267, w - 44, &status, 15, TEXT);
     c.button(
@@ -396,7 +404,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         c.label(30, 93, w, "Choose a replay for feedback", -27, TEXT);
         c.button(
             [30, 153, 172, 40],
-            "Go to replays",
+            "Open Library",
             Action::Tab(Section::Replays),
             true,
         );
@@ -454,16 +462,19 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     let width = (w - 12) / 2;
     frequent(a, c, s, side, 30, width);
     frequent(a, c, s, 1 - side, 42 + width, width);
-    c.label(
-        30,
-        497,
-        w,
-        "Nearby moves do not prove a hit. Ask an experienced player to check your decisions.",
-        14,
-        LILAC,
+    c.fill([30, 510, w, 1], LINE);
+    c.label(30, 532, w - 605, "Coach summary", -16, TEXT);
+    c.label(30, 553, w - 605, "Names and profiles excluded", 14, DIM);
+    c.button(
+        [c.w - 574, 531, 235, 38],
+        if a.search.question.is_empty() {
+            "Add a coach question"
+        } else {
+            &a.search.question
+        },
+        Action::Search(search::Mode::Question),
+        false,
     );
-    c.label(30, 526, w - 605, "Local exports omit names,", 14, DIM);
-    c.label(30, 548, w - 605, "profiles and notes. No upload.", 14, DIM);
     if !s.review.notes.is_empty() {
         c.button(
             [c.w - 326, 531, 140, 38],

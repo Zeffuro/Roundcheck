@@ -5,25 +5,30 @@ use std::path::Path;
 const PRESENTATION_DELAY: f64 = 2.0 / 60.0;
 
 pub(super) fn times(csv: &Path, log: &log::Log) -> Vec<f64> {
+    mapping(csv, log).0
+}
+pub(super) fn mapping(csv: &Path, log: &log::Log) -> (Vec<f64>, &'static str) {
     if let Ok(bytes) = read(&csv.with_file_name("video-ms.json"), 2 << 20)
         && let Ok(ms) = serde_json::from_slice::<Vec<u64>>(&bytes)
         && ms.len() == log.samples.len()
         && ms.is_sorted()
         && ms.last().is_some_and(|&n| n <= 86_400_000)
     {
-        return ms
-            .into_iter()
-            .map(|t| t as f64 / 1000. + PRESENTATION_DELAY)
-            .collect();
+        return (
+            ms.into_iter()
+                .map(|t| t as f64 / 1000. + PRESENTATION_DELAY)
+                .collect(),
+            "Capture clock",
+        );
     }
     let base: Vec<_> = log.samples.iter().map(|s| s.seconds).collect();
     if let Ok(bytes) = read(&csv.with_file_name("replay.ass"), 16 << 20)
         && let Ok(text) = std::str::from_utf8(&bytes)
         && let Some(adjusted) = from_subtitles(text, log, &base)
     {
-        return adjusted;
+        return (adjusted, "Subtitle clock");
     }
-    base
+    (base, "Input clock")
 }
 
 fn cue(line: &str) -> Option<(f64, [u16; 2])> {

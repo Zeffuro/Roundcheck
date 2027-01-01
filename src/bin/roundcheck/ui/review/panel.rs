@@ -1,0 +1,543 @@
+use super::*;
+use Action::{Review as Act, Tab};
+use usage::{Rows, Source};
+
+pub(in crate::ui) fn paint(a: &mut App, c: &mut Canvas) {
+    let x = c.w - 342;
+    c.fill([x - 11, 114, 1, c.h - 239], LINE);
+    for (i, (pane, title)) in [
+        (Pane::Summary, "Summary"),
+        (Pane::Activity, "Activity"),
+        (Pane::Frame, "Frame"),
+        (Pane::Notes, "Notes"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.segment(
+            [x + i as i32 * 82, 114, 78, 30],
+            title,
+            Act(Change::Pane(pane)),
+            a.review.pane == pane,
+        );
+    }
+    let bottom = c.h - 131;
+    match a.review.pane {
+        Pane::Activity => activity(a, c, x, bottom),
+        Pane::Summary => summary(a, c, x, bottom),
+        Pane::Frame => frame(a, c, x, bottom),
+        Pane::Notes => notes(a, c, x, bottom),
+    }
+}
+fn summary(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
+    let Some(log) = a.linked_log() else {
+        c.label(
+            x,
+            165,
+            320,
+            if a.log.is_some() {
+                "External observations"
+            } else {
+                "Saved inputs only"
+            },
+            -19,
+            TEXT,
+        );
+        c.label(
+            x,
+            199,
+            320,
+            "Use Activity to inspect both players.",
+            15,
+            DIM,
+        );
+        c.button(
+            [x, 245, 150, 33],
+            "Compare usage",
+            Tab(Section::Usage),
+            false,
+        );
+        if a.log.is_none() {
+            c.button(
+                [x, 290, 150, 33],
+                "Setup checks",
+                Action::SettingsPage(3),
+                false,
+            );
+        }
+        return;
+    };
+    let slot = &a.slots[a.selected];
+    let side = slot.review.side;
+    c.label(
+        x,
+        154,
+        320,
+        &format!(
+            "P{}    {}    {}",
+            side + 1,
+            slot.chars[side],
+            score_label(log, side)
+        ),
+        -16,
+        TEXT,
+    );
+    c.label(
+        x,
+        179,
+        320,
+        &format!(
+            "{} missing frames    {} conflicting inputs",
+            log.missing,
+            log::review::conflicts(log).uncertain
+        ),
+        14,
+        DIM,
+    );
+    c.label(x, 212, 210, "Your largest HP losses", -16, TEXT);
+    let events = match a.review.markers {
+        Some(0) => "P1 events",
+        Some(1) => "P2 events",
+        _ => "All events",
+    };
+    c.button([x + 212, 206, 108, 29], events, Act(Change::Markers), false);
+    let list = feedback::moments(&a.meter.data.health[side].drops);
+    if list.is_empty() {
+        c.label(x, 247, 315, "No HP drops in this log.", 14, DIM);
+    }
+    let mut y = 240;
+    for &m in list.iter().take(3) {
+        if y + 42 > bottom - 69 {
+            break;
+        }
+        let b = [x, y, 320, 41];
+        if inside(b, c.hover) {
+            c.fill(b, HOVER);
+        }
+        c.fill([x, y + 41, 320, 1], LINE);
+        c.label(x + 6, y + 7, 83, &format!("−{} HP", m.loss), -15, LILAC);
+        c.label(
+            x + 91,
+            y + 7,
+            203,
+            &format!("R{}    f{} to {}", m.round, m.first, m.last),
+            15,
+            TEXT,
+        );
+        c.center([x + 290, y, 29, 41], "›", -20, INFO);
+        c.hits.push((b, Act(Change::Exchange(m.index))));
+        y += 45;
+    }
+    if y + 100 < bottom - 65 {
+        c.label(x, y + 13, 320, "Round ends", -16, TEXT);
+        for (i, j) in log::review::kos(log).into_iter().take(3).enumerate() {
+            let s = &log.samples[j];
+            let win = s.hp.is_some_and(|p| p[side] > 0);
+            c.button(
+                [x + 107 * i as i32, y + 46, 100, 33],
+                &format!(
+                    "R{}    {}",
+                    log::review::round(log, j),
+                    if win { "Win" } else { "Loss" }
+                ),
+                Action::LogJump(j as u32),
+                false,
+            );
+        }
+    }
+    let dummy = practice::recipe(a, a.sample).ok().and_then(|s| {
+        let mut it = s.split("    ").skip(1);
+        Some(format!("{}    {}", it.next()?, it.next()?))
+    });
+    c.label(
+        x,
+        bottom - 66,
+        320,
+        dummy
+            .as_deref()
+            .unwrap_or("Use the current frame for training"),
+        14,
+        DIM,
+    );
+    c.button(
+        [x, bottom - 38, 150, 34],
+        "Save drill",
+        Action::Practice(practice::Change::Save),
+        true,
+    );
+    c.button(
+        [x + 161, bottom - 38, 159, 34],
+        "Copy setup",
+        Action::Practice(practice::Change::Recipe),
+        false,
+    );
+}
+fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
+    let seat = a.review.seat;
+    let src = if a.log.is_none() {
+        Source::Replay
+    } else {
+        a.meter.source
+    };
+    let slot = a
+        .slots
+        .get(a.selected)
+        .filter(|_| a.linked_log().is_some() || a.log.is_none());
+    for i in 0..2 {
+        let name = slot.map_or("", |s| &s.chars[i]);
+        c.segment(
+            [x + 108 * i as i32, 155, 102, 29],
+            &format!("P{}  {name}", i + 1),
+            Act(Change::Seat(i)),
+            seat == i,
+        );
+    }
+    c.button(
+        [x + 216, 155, 104, 29],
+        "Compare",
+        Tab(Section::Usage),
+        false,
+    );
+    if a.log.is_some() {
+        for (i, (s, title)) in [
+            (Source::Observed, "Moves"),
+            (Source::Replay, "Tries"),
+            (Source::Actions, "States"),
+            (Source::Buttons, "Keys"),
+            (Source::Health, "HP"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c.segment(
+                [x + 65 * i as i32, 191, 61, 28],
+                title,
+                Act(Change::Source(s)),
+                s == src,
+            )
+        }
+    }
+    let data = &a.meter.data;
+    let (rows, len, unit) = match src {
+        Source::Replay => {
+            let Some(slot) = slot else {
+                c.label(x, 235, 320, "Requires matching replay inputs.", 15, DIM);
+                return;
+            };
+            let u = usage::player(a, slot, seat);
+            (Rows::Replay(u), u.rows.len(), "Attempts only")
+        }
+        Source::Health => {
+            let indices = &a.meter.ranked_drops[seat];
+            (
+                Rows::Health(&data.health[seat], indices),
+                indices.len(),
+                "HP lost",
+            )
+        }
+        _ => {
+            let (m, title) = match src {
+                Source::Observed => (&data.moves[seat], "Recognized starts"),
+                Source::Actions => (&data.actions[seat], "States"),
+                _ => (&data.buttons[seat], "Button presses"),
+            };
+            (Rows::Log(m), m.rows.len(), title)
+        }
+    };
+    let visible = ((bottom - 306) / 31).max(1) as usize;
+    let first = a.review.first.min(len.saturating_sub(visible));
+    c.label(
+        x,
+        227,
+        320,
+        &format!(
+            "{unit}    {} to {} of {len}",
+            (first + 1).min(len),
+            (first + visible).min(len)
+        ),
+        14,
+        DIM,
+    );
+    if len == 0 {
+        c.label(
+            x,
+            263,
+            320,
+            "No entries. Check the other sources.",
+            15,
+            TEXT,
+        );
+    }
+    let mut over = None;
+    for (i, j) in (first..len).take(visible).enumerate() {
+        let (label, frames, _, count) = rows.row(j);
+        if frames.is_empty() {
+            continue;
+        }
+        let y = 255 + i as i32 * 31;
+        let b = [x, y, 320, 30];
+        let replay = src == Source::Replay;
+        let cursor = if replay { a.frame } else { a.sample as u32 };
+        let at = usage::jump_frame(frames, cursor);
+        if inside(b, c.hover) && src == Source::Observed && slot.is_some() {
+            over = Some((y, label.clone()));
+        }
+        if inside(b, c.hover) || frames.contains(&cursor) {
+            c.fill(b, ACTIVE);
+        }
+        c.label(
+            x + 5,
+            y + 3,
+            253,
+            &label,
+            15,
+            if seat == 0 { LIME } else { LILAC },
+        );
+        c.center([x + 265, y, 53, 30], &count.to_string(), -15, TEXT);
+        c.hits.push((
+            b,
+            if replay {
+                Action::Jump(at)
+            } else {
+                Action::LogJump(at)
+            },
+        ));
+    }
+    c.button([x, bottom - 37, 48, 32], "↑", Act(Change::Next(-1)), false);
+    c.button(
+        [x + 52, bottom - 37, 48, 32],
+        "↓",
+        Act(Change::Next(1)),
+        false,
+    );
+    if a.reference.lookup_label().is_some() && slot.is_some() {
+        c.button(
+            [x + 112, bottom - 37, 208, 32],
+            "Load matchup data",
+            Action::LoadMatchup,
+            false,
+        );
+    } else {
+        c.label(
+            x + 108,
+            bottom - 31,
+            213,
+            "Select for next occurrence",
+            14,
+            DIM,
+        );
+    }
+    a.review.first = first;
+    if let Some((y, label)) = over {
+        reference_tip(a, c, seat, &label, y);
+    }
+}
+fn reference_tip(a: &App, c: &mut Canvas, seat: usize, label: &str, y: i32) {
+    let Some(book) = a.reference.book(seat) else {
+        return;
+    };
+    let x = c.w - 795;
+    let version = a.slots[a.selected].version;
+    let age = if book.expired {
+        "Stale cache"
+    } else if book.cached {
+        "Cached"
+    } else {
+        "Current"
+    };
+    c.panel([x, y - 30, 430, 89], PANEL, INFO);
+    c.label(
+        x + 10,
+        y - 26,
+        410,
+        &format!("{age} Dustloop    Replay v{version}    May differ"),
+        13,
+        DIM,
+    );
+    if let Some(m) = brief::unique(&book.rows, label) {
+        c.label(
+            x + 10,
+            y - 4,
+            410,
+            &format!("{}    {}    Damage {}", m.input, m.name, m.damage),
+            -15,
+            TEXT,
+        );
+        if let Some(data) = brief::frame_data(&book.rows, label) {
+            c.label(x + 10, y + 22, 410, &data, 14, WARNING);
+        }
+    } else {
+        c.label(
+            x + 10,
+            y,
+            410,
+            "No unique command. Check variants in Dustloop.",
+            15,
+            TEXT,
+        );
+    }
+}
+fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
+    let Some(log) = &a.log else {
+        c.label(
+            x,
+            173,
+            320,
+            "Inputs below. No observations available.",
+            15,
+            DIM,
+        );
+        return;
+    };
+    let Some(s) = log.samples.get(a.sample) else {
+        return;
+    };
+    c.label(x, 154, 320, &units::gap(log, a.sample), 14, DIM);
+    let pitch = ((bottom - 230) / 2).clamp(112, 164);
+    for (seat, color) in [LIME, LILAC].into_iter().enumerate() {
+        let y = 180 + pitch * seat as i32;
+        let input = s.masks[seat]
+            .map(|m| {
+                if s.observed.is_some() {
+                    a.notation.observed(m)
+                } else {
+                    format!("0x{m:04X}")
+                }
+            })
+            .unwrap_or_default();
+        let label = units::label(log, s, seat);
+        c.label(
+            x,
+            y,
+            320,
+            &format!("P{}    {input}    {label}", seat + 1),
+            -16,
+            color,
+        );
+        let hp = s.hp.map_or_else(String::new, |v| format!("{} HP", v[seat]));
+        if let Some(state) = &s.observed {
+            let meter = units::meter(state.tension_raw[seat], state.burst_raw[seat]);
+            c.label(x, y + 23, 320, &format!("{hp}    {meter}"), 14, TEXT);
+            c.label(
+                x,
+                y + 45,
+                320,
+                &format!(
+                    "{}    X {}    Y {}    Clock {}",
+                    if state.facing[seat] == 0 {
+                        "Right"
+                    } else {
+                        "Left"
+                    },
+                    state.x[seat],
+                    state.y[seat],
+                    state.clocks[seat]
+                ),
+                13,
+                DIM,
+            );
+        } else {
+            c.label(x, y + 22, 320, &hp, 14, TEXT);
+        }
+        let data = a
+            .linked_log()
+            .and_then(|_| a.reference.rows(seat))
+            .and_then(|rows| brief::frame_data(rows, &label));
+        c.label(x, y + 67, 320, &s.action[seat], 13, DIM);
+        if let Some(d) = data {
+            let d = d
+                .replace("Startup", "Start")
+                .replace("Recovery", "Rec.")
+                .replace("On block", "Block");
+            c.label(x, y + 87, 320, &d, 13, WARNING);
+        } else {
+            c.label(
+                x,
+                y + 87,
+                320,
+                "No unique reference for this state",
+                13,
+                DIM,
+            );
+        }
+        if pitch >= 135 {
+            c.label(
+                x,
+                y + 108,
+                320,
+                &format!("Last move    {}", a.landmarks.last_move(seat, a.sample)),
+                13,
+                DIM,
+            );
+        }
+    }
+    if a.player.visible() {
+        if 180 + pitch * 2 + 21 < bottom - 36 {
+            c.label(
+                x,
+                bottom - 62,
+                320,
+                &format!("{}    Video alignment is approximate", a.review.source),
+                13,
+                DIM,
+            );
+        }
+        c.button(
+            [x, bottom - 35, 65, 32],
+            "−1f",
+            Act(Change::Offset(-1)),
+            false,
+        );
+        c.button(
+            [x + 71, bottom - 35, 177, 32],
+            &format!("Video {:+}f    Reset", a.review.offset),
+            Act(Change::Reset),
+            false,
+        );
+        c.button(
+            [x + 254, bottom - 35, 65, 32],
+            "+1f",
+            Act(Change::Offset(1)),
+            false,
+        );
+    } else if a.linked_log().is_some() {
+        c.button(
+            [x, bottom - 35, 198, 32],
+            "Load matchup data",
+            Action::LoadMatchup,
+            false,
+        );
+    }
+}
+fn notes(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
+    if a.review_frame().is_none() {
+        c.label(x, 165, 320, "No matching input frame.", 15, DIM);
+        return;
+    }
+    let list = &a.slots[a.selected].review.notes;
+    let n = ((bottom - 194) / 44).max(1) as usize;
+    a.review.first = a.review.first.min(list.len().saturating_sub(n));
+    c.label(
+        x,
+        157,
+        320,
+        &format!("{} local notes    Use the field below", list.len()),
+        14,
+        DIM,
+    );
+    for (j, (i, (frame, note))) in list
+        .iter()
+        .enumerate()
+        .rev()
+        .skip(a.review.first)
+        .take(n)
+        .enumerate()
+    {
+        let y = 190 + 44 * j as i32;
+        let b = [x, y, 320, 41];
+        c.fill(b, if inside(b, c.hover) { ACTIVE } else { PANEL });
+        c.label(x + 6, y + 7, 72, &format!("f{frame}"), -14, LIME);
+        c.label(x + 81, y + 7, 231, note, 15, TEXT);
+        c.hits.push((b, Action::Note(i)));
+    }
+}

@@ -170,9 +170,9 @@ impl Automatic {
         Some(if item.confirmed {
             "Play live clip (linked manually)"
         } else if item.by_health {
-            "Play live clip (health match)"
+            "Play live clip (estimated by health)"
         } else {
-            "Play live clip (linked by time)"
+            "Play live clip (estimated by time)"
         })
     }
     pub(in crate::ui) fn has_unlinked(&self) -> bool {

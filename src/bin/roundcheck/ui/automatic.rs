@@ -5,7 +5,12 @@ use std::{
     fs::{self, File},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+mod after;
+mod journal;
 mod live;
+mod phase;
+pub(super) mod space;
+pub(super) use phase::Phase;
 mod store;
 pub(super) use store::identify::expected;
 #[cfg(test)]
@@ -58,6 +63,9 @@ pub(super) enum Limit {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Change {
+    Advanced,
+    Skip,
+    Inspect,
     Mode(Mode),
     Limit(Limit, u16),
     Keep,
@@ -80,7 +88,10 @@ pub(super) struct Automatic {
     paused: bool,
     closing: Option<Instant>,
     last_seen: Option<Instant>,
-    queue: VecDeque<Slot>,
+    resumed: Option<Instant>,
+    queue: journal::Queue,
+    advanced: bool,
+    notice: bool,
     active: Option<Slot>,
     seen: HashSet<String>,
     since: u64,
@@ -118,11 +129,16 @@ impl Automatic {
                 a.stores.push(store);
             }
         }
-        if a.policy.mode != Mode::Off
-            && let Err(e) = a.acquire()
-        {
-            a.policy.mode = Mode::Off;
-            a.status = e;
+        if a.policy.mode != Mode::Off || journal::Queue::path(&dir).try_exists().unwrap_or(true) {
+            if let Err(e) = a.acquire() {
+                a.policy.mode = Mode::Off;
+                a.status = e;
+                a.notice = true;
+            } else if !a.queue.jobs.is_empty() {
+                a.recover();
+            } else if a.policy.mode == Mode::Off {
+                a.lock = None;
+            }
         }
         a
     }
@@ -141,6 +157,12 @@ impl Automatic {
             for store in &self.stores {
                 store.check_current(&dir).map_err(|e| e.to_string())?;
             }
+            let roots = self
+                .stores
+                .iter()
+                .map(|s| s.root.clone())
+                .collect::<Vec<_>>();
+            self.queue = journal::Queue::load(&dir, &roots)?;
             self.lock = Some(lock);
         }
         Ok(())
@@ -152,7 +174,7 @@ impl Automatic {
         }
     }
     pub fn locked(&self) -> bool {
-        self.live.is_some() || !self.queue.is_empty() || self.active.is_some()
+        self.live.is_some() || self.pending() || self.active.is_some()
     }
     pub fn capturing(&self) -> bool {
         self.live.is_some()
@@ -161,7 +183,9 @@ impl Automatic {
         self.pairing.recording() && self.capturing()
     }
     pub fn pending(&self) -> bool {
-        !self.queue.is_empty()
+        self.policy.mode == Mode::After
+            && !self.paused
+            && self.queue.jobs.len() > usize::from(self.active.is_some())
     }
     pub fn close_ready(&self) -> bool {
         self.closing
@@ -187,7 +211,15 @@ impl Automatic {
 
     pub fn fail(&mut self, error: String) {
         self.stop();
-        self.status = error;
+        self.status = error.clone();
+        if self.policy.mode == Mode::After
+            && let Some(job) = self.queue.jobs.front_mut()
+        {
+            job.error = Some(error.chars().take(1024).collect());
+            if let Err(e) = self.queue.save() {
+                self.status = format!("{e} {error}");
+            }
+        }
     }
 
     pub fn offline_failed(&mut self, error: &str) {
@@ -200,9 +232,8 @@ impl Automatic {
         if let Some(live) = &mut self.live {
             live.stop();
         }
-        self.queue.clear();
         self.paused = true;
-        self.status = "Automatic recording paused. Select a mode to resume.".into();
+        self.status = "Paused. Select a mode to resume.".into();
     }
 
     pub fn disable(&mut self) -> Outcome<()> {
@@ -255,11 +286,18 @@ impl App {
         Ok(root)
     }
     pub(super) fn set_auto(&mut self, hwnd: HWND, change: Change) -> Outcome<()> {
+        if change == Change::Advanced {
+            self.auto.advanced = !self.auto.advanced;
+            return Ok(());
+        }
         if self.preview {
             return Err("Automatic capture is disabled in preview.".into());
         }
         let mut policy = self.auto.policy;
         match change {
+            Change::Advanced => unreachable!(),
+            Change::Skip => return self.skip_job(),
+            Change::Inspect => return self.inspect_job(hwnd),
             Change::Preview(_) | Change::Link(_) | Change::Unlink | Change::Open => {
                 return self.live_link(hwnd, change);
             }
@@ -297,13 +335,24 @@ impl App {
                     return Err("Stop the current capture or queue before changing modes.".into());
                 }
                 if mode == Mode::After && !self.options.direct {
-                    return Err("Enable Direct DLL in Recording for offscreen playback after you quit Strive.".into());
+                    return Err(
+                        "Enable Direct DLL in Settings for offscreen playback after Strive closes."
+                            .into(),
+                    );
                 }
                 if roundcheck::ffmpeg::find().is_none() {
                     return Err("Run Install FFmpeg.cmd first.".into());
                 }
                 let root = self.auto_root()?;
                 self.auto.store(root)?;
+                self.auto.acquire()?;
+                if mode == Mode::After && !self.auto.queue.jobs.is_empty() {
+                    self.auto.queue.reconcile(&mut self.auto.stores)?;
+                    if let Some(job) = self.auto.queue.jobs.front() {
+                        job.source()?;
+                        self.auto.queue.save()?;
+                    }
+                }
                 policy.mode = mode;
             }
             Change::Limit(which, n) => policy.set(which, n),
@@ -316,10 +365,17 @@ impl App {
             self.auto.since = now_ms();
             self.auto.paused = false;
             self.auto.last_seen = None;
+            self.auto.resumed = self.auto.pending().then(Instant::now);
             self.auto.session = None;
             self.auto.seen.clear();
         }
-        self.auto.status = if policy.mode == Mode::Off {
+        if matches!(change, Change::Limit(..)) {
+            self.status = "Limits saved. Changes apply after the next automatic save.".into();
+            return Ok(());
+        }
+        self.auto.status = if self.auto.pending() {
+            "Queue resumed with saved recording settings."
+        } else if policy.mode == Mode::Off {
             "Automatic recording is off."
         } else {
             "Watching for new matches. Limits apply after the next save."
@@ -329,50 +385,13 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn auto_arrivals(&mut self, rows: &[Slot]) -> Outcome<()> {
-        let added = self
-            .auto
-            .arrivals(&self.slots, rows, Instant::now(), now_ms());
-        if added.is_empty() {
-            return Ok(());
-        }
-        if self.auto.pairing.observe(added.iter().map(|s| s.date))
-            && let Some(live) = &mut self.auto.live
-        {
-            live.finish_match();
-        }
-        let root = self.auto_root()?;
-        let mut warning = None;
-        for slot in added {
-            let mut item = slot.clone();
-            if self.auto.policy.copies != 0 {
-                match self.auto.store(root.clone())?.archive(slot) {
-                    Ok(path) => item.path = Some(path),
-                    Err(e) => warning = Some(format!("Replay copy skipped. {e}")),
-                }
-            }
-            if self.auto.policy.mode == Mode::After
-                && !self.facts.get(&item.id).is_some_and(|f| f.video)
-            {
-                self.auto.queue.push_back(item);
-            }
-        }
-        if self.auto.pending() {
-            self.auto.status = format!("{} queued for after Strive closes.", self.auto.queue.len());
-        }
-        if self.auto.policy.copies != 0 {
-            self.rotate_auto(root)?;
-        }
-        warning.map_or(Ok(()), Err)
-    }
-
     fn rotate_auto(&mut self, root: PathBuf) -> Outcome<()> {
         let policy = self.auto.policy;
         let ids = self
             .auto
             .queue
+            .jobs
             .iter()
-            .chain(self.auto.active.iter())
             .map(|s| s.id.clone())
             .chain(
                 self.slots
@@ -405,28 +424,13 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn auto_done(&mut self, path: &std::path::Path) -> Outcome<()> {
-        let Some(slot) = self.auto.active.as_ref() else {
-            return Ok(());
-        };
-        let id = slot.id.clone();
-        let root = self.auto_root()?;
-        self.auto
-            .store(root.clone())?
-            .offline(path, &id)
-            .map_err(|e| e.to_string())?;
-        let slot = self.auto.active.take().unwrap();
-        self.auto.status = format!("Saved {}. {} left.", slot.name, self.auto.queue.len());
-        self.rotate_auto(root)
-    }
-
     fn save_live(&mut self, key: String) -> Outcome<()> {
         self.auto.pairing.saved(&key);
         let root = self.auto_root()?;
         self.auto
             .store(root.clone())?
             .clip(key, None)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("Indexing the live recording. {e}"))?;
         self.auto.status = "Live clip saved. Review unpaired clips in Export & files.".into();
         self.rotate_auto(root)?;
         self.status = self.auto.status.clone();
@@ -444,7 +448,7 @@ impl App {
                     live.stop();
                     self.auto.live = None;
                     self.auto.pairing.ended();
-                    return Err(e.to_string());
+                    return Err(format!("Monitoring live capture. {e}"));
                 }
             };
             for event in events {
@@ -463,7 +467,7 @@ impl App {
                     Message::End(result) => {
                         self.auto.live = None;
                         self.auto.pairing.ended();
-                        result?;
+                        result.map_err(|e| Phase::Recording.failure(&e))?;
                     }
                 }
             }
@@ -473,6 +477,20 @@ impl App {
 
     pub(super) fn tick_auto(&mut self, hwnd: HWND) -> Outcome<bool> {
         let changed = self.handle_live()? | self.poll_identification();
+        if self.auto.notice && self.scan.is_none() && !self.playback.running() {
+            self.auto.notice = false;
+            self.status = self.auto.status.clone();
+            return Ok(true);
+        }
+        if self.auto.active.is_some()
+            && let Some((phase, obs)) = self.playback.progress()
+        {
+            return self
+                .auto
+                .queue
+                .checkpoint(phase, obs)
+                .map(|update| changed || update);
+        }
         if self.auto.policy.mode == Mode::Off
             || self.auto.paused
             || self.playback.running()
@@ -489,8 +507,10 @@ impl App {
                 self.auto.session = Some(pid);
                 if self.auto.policy.mode == Mode::Live {
                     let root = self.auto_root()?;
+                    space::live_preflight(&root, self.options)?;
                     self.auto.live = Some(
-                        live::Live::start(pid, &root, self.options).map_err(|e| e.to_string())?,
+                        live::Live::start(pid, &root, self.options)
+                            .map_err(|e| format!("Starting live capture. {e}"))?,
                     );
                     self.auto.status = "Watching the Strive window for a match.".into();
                     return Ok(true);
@@ -507,12 +527,12 @@ impl App {
         {
             return Ok(changed);
         }
-        if let Some(t) = self.auto.last_seen {
+        if let Some(t) = self.auto.last_seen.or(self.auto.resumed) {
             let elapsed = now.duration_since(t).as_secs();
             if elapsed < 12 {
                 self.status = format!(
                     "{} queued. Offscreen recording starts in {}s.",
-                    self.auto.queue.len(),
+                    self.auto.queue.jobs.len(),
                     12 - elapsed
                 );
                 return Ok(true);
@@ -521,16 +541,6 @@ impl App {
         if !self.options.direct {
             return Err("Direct DLL disabled. Queue paused.".into());
         }
-        let root = self.auto_root()?;
-        let slot = self.auto.queue.pop_front().unwrap();
-        let options = settings::Options {
-            mode: settings::Mode::Record,
-            ..self.options
-        };
-        let output = root.join("automatic");
-        store::prepare(&output).map_err(|e| e.to_string())?;
-        self.status = self.playback.start(hwnd, &slot, options, output)?;
-        self.auto.active = Some(slot);
-        Ok(true)
+        self.start_after(hwnd)
     }
 }

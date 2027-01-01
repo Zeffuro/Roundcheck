@@ -1,6 +1,7 @@
 use super::{Action, App, draw::*, log, timeline::index};
 
 mod data;
+mod phase;
 #[cfg(test)]
 mod tests;
 
@@ -72,7 +73,7 @@ impl Cache {
         data::build(log)
     }
 
-    fn last_move(&self, seat: usize, i: usize) -> &str {
+    pub(super) fn last_move(&self, seat: usize, i: usize) -> &str {
         let moves = &self.moves[seat];
         let end = moves.partition_point(|(start, _)| *start <= i);
         moves[..end]
@@ -88,6 +89,8 @@ impl Cache {
 }
 
 struct Axis {
+    first: usize,
+    markers: Option<usize>,
     area: Box2,
     last: usize,
     replay: bool,
@@ -96,12 +99,13 @@ struct Axis {
 impl Axis {
     fn x(&self, i: usize) -> i32 {
         let [x, _, w, _] = self.area;
-        x + (i.min(self.last) as u64 * (w - 1) as u64 / self.last.max(1) as u64) as i32
+        x + (i.min(self.last).saturating_sub(self.first) as u64 * (w - 1) as u64
+            / (self.last - self.first).max(1) as u64) as i32
     }
 
     fn span(&self, b: &Band) -> Option<(i32, i32)> {
         let [first, last] = if self.replay { b.frames? } else { b.samples };
-        if first > self.last {
+        if first > self.last || last < self.first {
             return None;
         }
         let left = self.x(first);
@@ -180,7 +184,13 @@ impl Axis {
             .filter(|&(_, width)| width >= 24)
             .peekable();
         cache.pins.iter().filter_map(move |&pin| {
+            if self.markers.is_some_and(|s| s != pin.seat) {
+                return None;
+            }
             let (target, action) = self.target(log, pin)?;
+            if !(self.first..=self.last).contains(&target) {
+                return None;
+            }
             let at = self.x(target);
             let left = (at - 9).clamp(x, x + w - 19);
             if self.replay {
@@ -265,14 +275,13 @@ fn level(s: &log::Sample, seat: usize, tension: bool, height: i32) -> Option<i32
     }
 }
 
-fn plot(c: &Canvas, log: &log::Log, [x, y, w, h]: Box2) {
-    let last = log.samples.len() - 1;
+fn plot(c: &Canvas, log: &log::Log, [x, y, w, h]: Box2, first: usize, last: usize) {
     for (seat, color) in PLAYERS.into_iter().enumerate() {
         let mut start = 0;
         let mut previous = None;
         for dx in 0..=w {
             let value = (dx < w)
-                .then(|| &log.samples[index(dx, w, last)])
+                .then(|| &log.samples[first + index(dx, w, last - first)])
                 .and_then(|s| level(s, seat, log.tension_chart, h));
             if previous == value {
                 continue;
@@ -290,64 +299,40 @@ fn plot(c: &Canvas, log: &log::Log, [x, y, w, h]: Box2) {
 }
 
 pub(super) fn chart(a: &App, c: &mut Canvas, log: &log::Log, [x, y, w, h]: Box2) {
-    let Some(last) = log.samples.len().checked_sub(1) else {
-        return;
-    };
-    if w < 80 || h < 150 {
+    if log.samples.is_empty() || w < 80 || h < 145 {
         return;
     }
+    let (first, last) = a.review.bounds(log);
     let cache = &a.landmarks;
-    c.panel([x, y, w, h], PANEL, LINE);
-    let left = x + 12;
-    let width = w - 24;
-    c.label(
-        left,
-        y + 4,
-        68,
-        if log.tension_chart {
-            "Tension"
-        } else {
-            "Health"
-        },
-        -15,
-        TEXT,
-    );
-    c.label(left + 68, y + 5, 23, "P1", -14, LIME);
-    c.label(left + 94, y + 5, 23, "P2", -14, LILAC);
-    if width >= 304 {
-        let mut right = left + width;
-        for (name, size, color) in [
-            ("HP", 28, LOSS),
-            ("Super", 47, SUPER),
-            ("Wall", 39, WALL),
-            ("Burst", 42, BURST),
-            ("KO", 29, KO),
-        ] {
-            right -= size;
-            c.center([right, y + 3, size, 24], name, -12, color);
-        }
-    }
-    let area = [left, y + 29, width, h - 81];
+    let left = x;
+    let width = w;
+    let area = [x, y, w, h];
     let axis = Axis {
+        markers: a.review.markers,
         area,
+        first,
         last,
         replay: false,
     };
     axis.bands(c, cache);
-    let bottom = y + h - 56;
-    let top = y + 85;
+    let bottom = y + h - 49;
+    let top = y + 57;
     let height = bottom - top;
     for step in 0..=4 {
         c.fill([left, top + step * height / 4, width, 1], LINE);
     }
-    plot(c, log, [left, top, width, height]);
+    plot(c, log, [left, top, width, height], first, last);
+    rails(a, c, log, &axis, bottom + 4);
     let selected = a.sample.min(last);
-    c.fill([axis.x(selected), top - 4, 1, height + 8], TEXT);
+    c.fill([axis.x(selected), y + 17, 1, h - 17], TEXT);
     c.hits.push((area, Action::Seek));
     let hovered = axis.pins(c, log, cache);
     let hover = inside(area, c.hover) && a.drag.is_none();
     let i = if hover {
-        hovered.map_or_else(|| index(c.hover.0 - left, width, last), |(_, i)| i)
+        hovered.map_or_else(
+            || first + index(c.hover.0 - left, width, last - first),
+            |(_, i)| i,
+        )
     } else {
         selected
     };
@@ -368,21 +353,95 @@ pub(super) fn chart(a: &App, c: &mut Canvas, log: &log::Log, [x, y, w, h]: Box2)
             }
         }
     }
-    let pin = hovered
-        .filter(|_| hover)
-        .map(|p| p.0)
-        .or_else(|| cache.pin_at(i));
+    if !hover {
+        return;
+    }
+    let pin = hovered.filter(|_| hover).map(|p| p.0).or_else(|| {
+        cache
+            .pin_at(i)
+            .filter(|p| axis.markers.is_none_or(|s| p.seat == s))
+    });
     readout(
         c,
         cache,
         log,
-        [left, y + h - 48, width, 40],
+        [left, y - 82, width, 42],
         i,
         log.samples[i].frame,
         pin,
     );
 }
 
+fn rails(a: &App, c: &mut Canvas, log: &log::Log, axis: &Axis, y: i32) {
+    let [x, _, w, _] = axis.area;
+    for (seat, color) in PLAYERS.into_iter().enumerate() {
+        let top = y + seat as i32 * 21;
+        let mut start = axis.first;
+        for i in axis.first + 1..=axis.last + 1 {
+            if i <= axis.last
+                && log.samples[i].action[seat] == log.samples[start].action[seat]
+                && log.samples[i].round == log.samples[start].round
+            {
+                continue;
+            }
+            let left = axis.x(start);
+            let width = if i > axis.last { x + w } else { axis.x(i) } - left;
+            if width > 0 {
+                c.fill(
+                    [left, top, width, 19],
+                    if seat == 0 { 0x163b40 } else { 0x412936 },
+                );
+                if axis.last - axis.first < 500 {
+                    phase::paint(a, c, log, axis, seat, start..i, top);
+                }
+                c.fill([left, top, 1, 18], color);
+                if width > 29 {
+                    c.label(
+                        left + 3,
+                        top,
+                        width - 4,
+                        &super::units::label(log, &log.samples[start], seat),
+                        12,
+                        color,
+                    );
+                }
+            }
+            start = i;
+        }
+        let mut previous = None;
+        for i in axis.first..=axis.last {
+            let s = &log.samples[i];
+            let pos = axis.x(i);
+            if s.masks[seat] != previous && s.masks[seat].is_some() {
+                c.fill([pos, top + 16, 3, 3], color);
+            }
+            if i > axis.first && s.frame > log.samples[i - 1].frame.saturating_add(1) {
+                c.fill([pos, top, 2, 18], WARNING);
+            }
+            previous = s.masks[seat];
+        }
+    }
+    if let Some(slot) = a.slots.get(a.selected)
+        && a.linked_log().is_some()
+    {
+        for (frame, _) in &slot.review.notes {
+            if let Some(i) = log.clock_sample(&slot.id, *frame, a.sample)
+                && (axis.first..=axis.last).contains(&i)
+            {
+                c.fill([axis.x(i), y - 6, 5, 5], PRIMARY);
+            }
+        }
+    }
+    if let Some((start, end)) = a.review.looping {
+        for i in [Some(start), end]
+            .into_iter()
+            .flatten()
+            .filter(|i| (axis.first..=axis.last).contains(i))
+        {
+            c.fill([axis.x(i), axis.area[1], 2, axis.area[3]], INFO);
+        }
+    }
+}
 pub(super) fn timeline(a: &App, c: &mut Canvas, rect: Box2) {
     let Some(log) = a.linked_log() else { return };
     let Some(id) = log.replay_id.as_deref() else {
@@ -394,7 +453,9 @@ pub(super) fn timeline(a: &App, c: &mut Canvas, rect: Box2) {
     }
     let cache = &a.landmarks;
     let axis = Axis {
+        markers: a.review.markers,
         area: rect,
+        first: 0,
         last: a.last_frame() as usize,
         replay: true,
     };

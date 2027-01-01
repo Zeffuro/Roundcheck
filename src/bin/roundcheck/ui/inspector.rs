@@ -1,4 +1,4 @@
-use super::sync::times;
+use super::sync::mapping;
 use super::*;
 use Action::*;
 
@@ -39,7 +39,8 @@ fn opening_sample(log: &log::Log, current: usize, positioned: bool) -> usize {
 
 impl App {
     pub(super) fn auto_video(&mut self, hwnd: HWND) {
-        if self.player.can_auto_open()
+        if (!self.review.capture_locked || self.log_path == self.recording_csv)
+            && self.player.can_auto_open()
             && self.recording_csv.is_some()
             && self.linked_log().is_some()
             && let Err(message) = self.open_video(hwnd, true)
@@ -90,7 +91,8 @@ impl App {
         } else {
             self.sample
         };
-        let video_times = times(&csv, log);
+        let (video_times, source) = mapping(&csv, log);
+        self.review.source = source;
         let t = *video_times
             .get(sample)
             .ok_or("No corresponding video frame.")?;
@@ -99,25 +101,41 @@ impl App {
         }
         self.sample = sample;
         self.video_times = video_times;
-        self.player.open(dir.join("replay.mp4"), t);
-        self.status = "Silent preview with approximate timing. Space plays or pauses. Arrows step through samples.".into();
+        self.player
+            .open(dir.join("replay.mp4"), self.review.video_time(t));
+        self.status = format!(
+            "Video preview    {source}    Time is approximate    Space to play    F1 for help"
+        );
         Ok(())
     }
     pub(super) fn close_player(&mut self) {
         if self.player.visible() {
             self.player.close();
             self.video_times.clear();
-            self.status = "Video preview closed.".into();
+            if self.status.starts_with("Video preview") {
+                self.status.clear();
+            }
         }
     }
     pub(super) fn seek_player(&mut self) {
         if let Some(&t) = self.video_times.get(self.sample) {
-            self.player.seek(t);
+            self.player.seek(self.review.video_time(t));
         }
     }
     pub(super) fn tick_player(&mut self) {
         if let Some(t) = self.player.tick() {
-            self.sample = closest(&self.video_times, t);
+            self.sample = closest(&self.video_times, t - f64::from(self.review.offset) / 60.);
+            if self.player.playing()
+                && let Some((start, Some(end))) = self.review.looping
+                && self.sample >= end
+            {
+                self.sample = start;
+                self.seek_player();
+                self.player.toggle();
+            }
+            if let Some(log) = &self.log {
+                self.review.follow(log, self.sample)
+            }
         }
     }
 }
@@ -126,35 +144,30 @@ struct Layout {
     chart: Box2,
     preview: Option<Box2>,
     controls: Box2,
-    details: i32,
 }
-
 fn layout(width: i32, height: i32, visible: bool) -> Layout {
-    let w = width - 60;
-    let top = 114;
-    let details = height - 122 - 120;
-    let h = details - top - 8;
-    let video_width = ((h - 38) / 9 * 16).min((w - 432) / 16 * 16);
-    let video_height = video_width * 9 / 16;
-    let left = width - 30 - video_width;
-    let y = top + (h - video_height - 38) / 2;
-    if visible {
-        Layout {
-            chart: [30, top, w - video_width - 16, h],
-            preview: Some([left, y, video_width, video_height]),
-            controls: [left, y + video_height + 8, video_width, 30],
-            details,
-        }
+    let w = width - 382;
+    let h = height - 242;
+    let ch = if visible {
+        (h / 3).clamp(150, 243)
     } else {
-        Layout {
-            chart: [30, top, w, h - 38],
-            preview: None,
-            controls: [30, top + h - 30, w, 30],
-            details,
-        }
+        h - 40
+    };
+    let y = height - 128 - ch;
+    let controls = [20, y - 36, w, 30];
+    let unit = ((controls[1] - 120) / 9).min(w / 16);
+    let preview = visible.then_some([
+        20 + (w - 16 * unit) / 2,
+        114 + (controls[1] - 120 - 9 * unit) / 2,
+        16 * unit,
+        9 * unit,
+    ]);
+    Layout {
+        preview,
+        controls,
+        chart: [20, y, w, ch],
     }
 }
-
 fn frame_steps(times: &[f64], sample: usize) -> [i32; 2] {
     let Some(&time) = times.get(sample) else {
         return [-1, 1];
@@ -170,18 +183,7 @@ fn frame_steps(times: &[f64], sample: usize) -> [i32; 2] {
 
 fn controls(a: &App, c: &mut Canvas, [x, y, w, h]: Box2) {
     let visible = a.player.visible();
-    let frame = match a.pressed {
-        Some(Jump(f)) => Some(f),
-        _ => a.cursor_frame(),
-    };
-    let width = if visible {
-        380
-    } else if frame.is_some() {
-        256
-    } else {
-        94
-    };
-    let mut left = x + (w - width) / 2;
+    let mut left = x;
     let mut button = |width, text: &str, action, primary| {
         c.button([left, y, width, h], text, action, primary);
         left += width + 6;
@@ -191,7 +193,7 @@ fn controls(a: &App, c: &mut Canvas, [x, y, w, h]: Box2) {
             62,
             if a.player.playing() { "Pause" } else { "Play" },
             TogglePlay,
-            true,
+            false,
         );
         button(50, a.player.speed_label(), Speed, false);
     }
@@ -202,37 +204,57 @@ fn controls(a: &App, c: &mut Canvas, [x, y, w, h]: Box2) {
     };
     button(44, "-1f", Scroll(back), false);
     button(44, "+1f", Scroll(forward), false);
-    if let Some(frame) = frame {
-        button(156, &format!("Replay frame {frame}"), Jump(frame), false);
-    } else if visible {
-        c.center([left, y, 156, h], "No replay frame", 14, DIM);
+    for (zoom, label) in [
+        (review::Zoom::Match, "Match"),
+        (review::Zoom::Round, "Round"),
+        (review::Zoom::Exchange, "±90f"),
+        (review::Zoom::Close, "±45f"),
+    ] {
+        c.segment(
+            [left, y, 60, h],
+            label,
+            Review(review::Change::Zoom(zoom)),
+            a.review.zoom == zoom,
+        );
+        left += 63;
     }
-}
-
-fn header(a: &App, c: &mut Canvas) {
-    c.label(30, 73, 132, "Frame log", -24, TEXT);
-    c.dropdown(
-        [c.w - 158, 73, 128, 32],
-        "Export & files",
-        Action::Menu(menu::Kind::Files),
-    );
-    let Some(log) = &a.log else { return };
-    let Some(s) = log.samples.get(a.sample) else {
-        return;
-    };
-    let mut edge = c.w - 158;
-    if s.observed.is_some() {
-        edge -= 114;
-        c.dropdown(
-            [edge, 73, 106, 32],
-            a.notation.label(),
-            Action::NotationMenu,
+    if visible {
+        let title = match a.review.looping {
+            None => "Set A",
+            Some((_, None)) => "Set B",
+            _ => "Clear A B",
+        };
+        c.button(
+            [left, y, (x + w - left).min(96), h],
+            title,
+            Review(review::Change::Loop),
+            false,
         );
     }
-    if a.player.visible() || a.recording_csv.is_some() && a.linked_log().is_some() {
-        edge -= 116;
+}
+pub(super) fn paint(a: &mut App, c: &mut Canvas) {
+    c.dropdown(
+        [c.w - 153, 74, 133, 32],
+        "Export & files",
+        Menu(menu::Kind::Files),
+    );
+    c.button(
+        [c.w - 263, 74, 103, 32],
+        "Feedback",
+        Tab(Section::Feedback),
+        false,
+    );
+    c.button(
+        [c.w - 363, 74, 93, 32],
+        "Dustloop",
+        Tab(Section::Moves),
+        false,
+    );
+    let mut edge = c.w - 370;
+    if a.recording_csv.is_some() && a.linked_log().is_some() {
+        edge -= 109;
         c.button(
-            [edge, 73, 108, 32],
+            [edge, 74, 101, 32],
             if a.player.visible() {
                 "Hide video"
             } else {
@@ -241,82 +263,77 @@ fn header(a: &App, c: &mut Canvas) {
             Video,
             false,
         );
+        if a.player.visible() {
+            edge -= 105;
+            c.button(
+                [edge, 74, 97, 32],
+                a.player.audio_label(),
+                PreviewAudio,
+                false,
+            );
+        }
     }
-    let clock = if s.observed.is_some() {
-        "60 fps input clock"
-    } else {
-        log.clock
-    };
-    c.label(
-        169,
-        78,
-        edge - 181,
-        &format!(
-            "{} samples    {} missing frames    {clock}",
-            log.samples.len(),
-            log.missing
-        ),
-        14,
-        DIM,
-    );
-}
-
-pub(super) fn paint(a: &App, c: &mut Canvas) {
-    header(a, c);
-    content(a, c);
-    super::view::dock(a, c);
-}
-
-fn content(a: &App, c: &mut Canvas) {
     let Some(log) = &a.log else {
+        let Some(slot) = a.slots.get(a.selected) else {
+            c.label(
+                20,
+                155,
+                c.w - 40,
+                "Choose a save in Library or open a frame log from Export & files.",
+                18,
+                TEXT,
+            );
+            return;
+        };
         c.label(
-            32,
-            158,
-            c.w - 64,
-            "Use Files to open a Roundcheck observation, Afterimage JSONL or Spaghetti Lab CSV.",
-            18,
-            DIM,
+            20,
+            77,
+            edge - 30,
+            &format!("{}    Inputs only", slot.chars.join(" vs ")),
+            -19,
+            TEXT,
         );
         c.label(
-            32,
-            195,
-            c.w - 64,
-            "Play in Strive to collect data. Verified logs reopen when you select the same replay.",
-            16,
+            20,
+            150,
+            c.w - 395,
+            "Inputs show attempts. Analyze in Strive to see damage and moves.",
+            15,
             DIM,
         );
+        timeline::paint(a, c, 20, c.w - 382, slot.review.side);
+        review::paint(a, c);
+        view::dock(a, c);
         return;
     };
-    let w = c.w - 60;
     let Some(s) = log.samples.get(a.sample) else {
         if let Some(stream) = &log.stream {
             c.label(
-                32,
-                170,
-                w,
+                24,
+                160,
+                c.w - 50,
                 &format!(
                     "Input stream only    Frames per seat   {}",
                     stream["frames"]
                 ),
-                18,
-                LIME,
+                17,
+                DIM,
             );
         }
+        c.button([25, 201, 146, 34], "Usage", Tab(Section::Usage), true);
         return;
     };
-    let layout = layout(c.w, c.h, a.player.visible());
-    landmarks::chart(a, c, log, layout.chart);
-    if let Some(rect) = layout.preview {
-        a.player.paint(c, rect);
-    }
-    controls(a, c, layout.controls);
-    let y = layout.details;
+    let title = if a.linked_log().is_some() {
+        a.slots[a.selected].chars.join(" vs ")
+    } else {
+        "External log".into()
+    };
     c.label(
-        31,
-        y,
-        291,
+        20,
+        76,
+        edge - 134,
         &format!(
-            "Round {}    f{}    {:.3} s",
+            "{title}    R{}    f{}    {:.2} s",
             log::review::round(log, a.sample),
             s.frame,
             s.seconds
@@ -324,82 +341,61 @@ fn content(a: &App, c: &mut Canvas) {
         -17,
         TEXT,
     );
-    let gap = units::gap(log, a.sample);
-    if !gap.is_empty() {
-        c.label(330, y + 1, w - 300, &gap, 14, LIME);
-    }
-    let panel = [30, y + 29, w, 60];
-    c.panel(panel, PANEL, LINE);
-    for (i, color) in [LIME, LILAC].into_iter().enumerate() {
-        let top = y + 34 + i as i32 * 27;
-        let mask = s.masks[i]
-            .map(|m| {
-                if s.observed.is_some() {
-                    a.notation.observed(m)
-                } else {
-                    format!("0x{m:04X}")
-                }
-            })
-            .unwrap_or_default();
-        let extra = (c.w - 940).max(0);
-        let move_x = 222 + extra / 3;
-        c.label(45, top, 31, &format!("P{}", i + 1), -16, color);
-        c.label(78, top, move_x - 86, &mask, -14, TEXT);
-        let hp = s.hp.map(|hp| format!("{} HP", hp[i])).unwrap_or_default();
-        c.label(
-            move_x,
-            top,
-            c.w - move_x - if s.observed.is_some() { 539 } else { 142 },
-            &units::label(log, s, i),
-            -15,
-            color,
-        );
-        if let Some(state) = &s.observed {
-            c.label(c.w - 532, top, 64, &hp, 15, TEXT);
-            c.label(
-                c.w - 460,
-                top,
-                216,
-                &units::meter(state.tension_raw[i], state.burst_raw[i]),
-                15,
-                TEXT,
+    c.dropdown([edge - 113, 74, 105, 32], a.notation.label(), NotationMenu);
+    let layout = layout(c.w, c.h, a.player.visible());
+    if let Some(rect) = layout.preview {
+        a.player.paint(c, rect);
+        let side = rect[0] - 27;
+        if side > 80 {
+            c.label(20, 119, side, a.player.audio_status(), -14, TEXT);
+            c.label(20, 141, side, "Approx.", 13, DIM);
+            c.button(
+                [20, 192, side.min(110), 31],
+                "Open MP4",
+                Clip(clip::Change::Open),
+                false,
             );
-            let facing = if state.facing[i] == 0 {
-                "Right"
-            } else {
-                "Left"
-            };
-            c.label(
-                c.w - 236,
-                top,
-                194,
-                &format!("Facing {facing}    Clock {}", state.clocks[i]),
-                14,
-                DIM,
+            c.button(
+                [20, 230, side.min(110), 31],
+                "Clip 8s",
+                Clip(clip::Change::Save),
+                false,
             );
-        } else {
-            c.label(c.w - 132, top, 96, &hp, 15, TEXT);
+            if let Some(&t) = a.video_times.get(a.sample) {
+                c.label(
+                    20,
+                    161,
+                    side,
+                    &format!("{:.2} s", a.review.video_time(t)),
+                    14,
+                    INFO,
+                );
+            }
         }
     }
-    let detail = if inside(panel, c.hover)
-        && let Some(state) = &s.observed
-    {
-        let i = usize::from(c.hover.1 >= panel[1] + panel[3] / 2);
-        format!(
-            "P{}    {}    X {}    Y {}    Raw tension {}    Raw burst {}",
-            i + 1,
-            s.action[i],
-            state.x[i],
-            state.y[i],
-            state.tension_raw[i],
-            state.burst_raw[i]
-        )
-    } else {
-        units::diagnostic(log, a.sample)
-    };
-    c.label(32, y + 93, w, &detail, 14, DIM);
+    controls(a, c, layout.controls);
+    landmarks::chart(a, c, log, layout.chart);
+    if a.review_frame().is_none() {
+        c.label(
+            22,
+            c.h - 109,
+            c.w - 50,
+            &units::diagnostic(log, a.sample),
+            15,
+            TEXT,
+        );
+        c.label(
+            22,
+            c.h - 71,
+            c.w - 50,
+            "No corresponding replay input at this sample. Notes require a linked frame.",
+            14,
+            DIM,
+        );
+    }
+    review::paint(a, c);
+    view::dock(a, c);
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,17 +447,17 @@ mod tests {
                 let area = layout(w, h, visible);
                 let [x, y, cw, ch] = area.chart;
                 let [left, top, width, height] = area.controls;
-                assert!(cw >= 400 && ch >= 150 && y + ch <= area.details);
+                assert!(cw >= 400 && ch >= 150 && y + ch <= h - 122);
                 assert!(width >= 380 && left + width <= w - 30);
-                assert!(top + height <= area.details);
-                assert!(area.details + 115 <= h - 122);
+                assert!(top + height <= y);
+                assert!(top >= 114);
                 if let Some([vx, vy, vw, vh]) = area.preview {
-                    assert!(visible && x + cw < vx && vy >= y);
+                    assert!(visible && x <= vx && vy >= 114);
                     assert_eq!(vw * 9, vh * 16);
                     assert!(vy + vh < top);
-                    assert_eq!((vx, vw), (left, width));
+                    assert!(vx + vw <= left + width);
                 } else {
-                    assert!(!visible && y + ch < top);
+                    assert!(!visible && top + height < y);
                 }
             }
         }

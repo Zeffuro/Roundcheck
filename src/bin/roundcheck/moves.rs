@@ -13,6 +13,7 @@ const MAX_BYTES: usize = 2 << 20;
 pub struct Book {
     pub rows: Vec<Move>,
     pub cached: bool,
+    pub expired: bool,
 }
 
 #[derive(Debug)]
@@ -82,7 +83,14 @@ fn read_cache(path: &Path, character: &str) -> Option<(Book, bool)> {
         .read_to_end(&mut bytes)
         .ok()?;
     let rows = parse(&bytes, character).ok()?;
-    Some((Book { rows, cached: true }, fresh))
+    Some((
+        Book {
+            rows,
+            cached: true,
+            expired: !fresh,
+        },
+        fresh,
+    ))
 }
 
 fn save_cache(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -134,6 +142,7 @@ fn load_with(
             Ok(Book {
                 rows,
                 cached: false,
+                expired: false,
             })
         })
         .or_else(|error| fallback.ok_or(error))

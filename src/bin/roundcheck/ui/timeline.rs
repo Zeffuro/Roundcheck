@@ -62,9 +62,11 @@ impl App {
             return;
         };
         self.positioned = true;
-        if self.tab == Section::FrameLog {
-            let Some(log) = self.log.as_ref() else { return };
-            self.sample = index(x - left, width, log.samples.len().saturating_sub(1));
+        if self.tab == Section::FrameLog
+            && let Some(log) = &self.log
+        {
+            let (start, end) = self.review.bounds(log);
+            self.sample = start + index(x - left, width, end - start);
             self.sync_cursor();
             self.seek_player();
         } else {
@@ -143,6 +145,12 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
         .log
         .as_ref()
         .and_then(|log| log.clock_sample(&a.slots[a.selected].id, a.frame, a.sample));
+    let motion_width = ((w - 390) / 2).clamp(62, 130);
+    let reserved = if linked.is_some() {
+        410
+    } else {
+        294 + motion_width * 2
+    };
     if linked.is_some() {
         c.button(
             [x + w - 386, 222, 112, 30],
@@ -154,8 +162,8 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
     c.label(
         left,
         225,
-        if linked.is_some() { w - 410 } else { w - 300 },
-        &if linked.is_some() && w < 640 {
+        w - reserved,
+        &if w - reserved < 205 {
             format!("Frame {}", a.frame)
         } else {
             format!("Frame {}    {} total", a.frame, total)
@@ -241,20 +249,31 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
         return;
     }
     let idx = runs.partition_point(|r| r.1 <= a.frame);
-    if let Some(frames) = a.reference.motions(side, runs, |f| {
-        a.log
-            .as_ref()
-            .and_then(|log| log.facing(&a.slots[a.selected].id, side, f))
-    }) {
+    if linked.is_none()
+        && let Some(frames) = a.reference.motions(side, runs, |f| {
+            a.log
+                .as_ref()
+                .and_then(|log| log.facing(&a.slots[a.selected].id, side, f))
+        })
+    {
         let hold = runs.get(idx).map_or(a.frame, |r| r.0.min(a.frame));
         let targets = neighbors(frames, hold);
-        for (i, label) in ["‹ Previous motion", "Next motion ›"]
-            .into_iter()
-            .enumerate()
-        {
-            let b = [x + w - 312 + i as i32 * 160, 446, 152, 30];
+        let labels = if motion_width >= 120 {
+            ["‹ Previous motion", "Next motion ›"]
+        } else if motion_width >= 90 {
+            ["‹ Motion", "Motion ›"]
+        } else {
+            ["‹ Prev", "Next ›"]
+        };
+        for (i, label) in labels.into_iter().enumerate() {
+            let b = [
+                x + w - 274 - (2 - i as i32) * motion_width,
+                222,
+                motion_width - 4,
+                30,
+            ];
             if let Some(target) = targets[i] {
-                c.button(b, label, Jump(target), false);
+                c.quiet(b, label, Jump(target));
             } else {
                 c.center(b, label, 14, DIM);
             }

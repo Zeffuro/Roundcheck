@@ -1,4 +1,4 @@
-use super::super::{Action, Canvas, DIM, LILAC, LIME, LINE, PANEL, TEXT, menu};
+use super::super::{Action, Canvas, DIM, LILAC, LINE, PANEL, TEXT, menu};
 use super::{App, Change, Limit, Mode, Policy};
 
 impl Limit {
@@ -46,8 +46,8 @@ pub(in crate::ui) fn paint(a: &App, c: &mut Canvas, width: i32) {
     let w = width - 60;
     let auto = &a.auto;
     let mode = auto.policy.mode;
-    c.panel([30, 122, w, 143], PANEL, LINE);
-    c.label(48, 137, 156, "Auto record", -16, TEXT);
+    c.panel([30, 122, w, 112], PANEL, LINE);
+    c.label(48, 137, 142, "Auto record", -16, TEXT);
     for (i, (m, text)) in [
         (Mode::Off, "Off"),
         (Mode::Live, "Live matches"),
@@ -57,121 +57,224 @@ pub(in crate::ui) fn paint(a: &App, c: &mut Canvas, width: i32) {
     .enumerate()
     {
         c.segment(
-            [212 + i as i32 * 148, 132, 140, 32],
+            [196 + i as i32 * 146, 132, 138, 32],
             text,
             Action::Auto(Change::Mode(m)),
-            m == mode && !auto.paused,
+            m == mode,
         );
+    }
+    if auto.paused && mode != Mode::Off {
+        c.label(width - 190, 137, 142, "Paused", -16, LILAC);
     }
     let (line, hint) = match mode {
         Mode::Off => (
-            "Choose how to record new matches while Roundcheck is open.",
-            "Live watches the game window. After playing uses the offline player and adds frame logs.",
+            "Live mode records the game window. After playing replays new saves offscreen with frame logs.",
+            "Keep the app open while you play. Pending jobs stay in the queue when you quit.",
         ),
         Mode::Live => (
-            "Experimental. Detects the match HUD in Strive only. The short buffer can include menus.",
-            "Matches by time and length or logged health. Review links in Export & files.",
+            "Experimental. The HUD detector can miss or split matches and include five seconds of menus.",
+            "Clip links are estimates. Check each link before sharing. No frame logs or subtitles.",
         ),
         Mode::After => (
-            "New saves queue while you play. After Strive closes, Direct DLL replays them offscreen.",
-            "Keep Roundcheck open. Starts after a 12 second delay. Stop cancels the rest of the queue.",
+            "Direct DLL opens Strive 12 seconds after you quit. Each replay takes about its match length plus startup.",
+            "Stop pauses the queue. Resume after restart with saved settings. Enable copies to survive reused slots.",
         ),
     };
-    c.label(48, 174, w - 36, line, 15, TEXT);
-    c.label(48, 201, w - 36, hint, 15, DIM);
-    let sound = if a.options.game_audio {
-        "game audio on"
-    } else {
-        "silent"
-    };
-    c.label(
-        48,
-        228,
-        w - 36,
-        &format!(
-            "Uses Recording settings    {}p    {} fps    {sound}    {}",
-            a.options.height as u32,
-            a.options.fps as u32,
-            a.options.size(3600).trim().to_owned() + " per minute"
-        ),
-        14,
-        DIM,
-    );
+    c.label(48, 172, w - 36, line, 15, TEXT);
+    c.label(48, 198, w - 36, hint, 14, DIM);
 
-    c.panel([30, 278, w, 168], PANEL, LINE);
-    c.label(48, 294, 155, "Video limits", -16, TEXT);
-    for (x, y, limit) in [
-        (212, 288, Limit::Videos),
-        (383, 288, Limit::Size),
-        (212, 334, Limit::Copies),
-    ] {
-        c.dropdown(
-            [x, y, 161, 32],
-            &limit.title(auto.value(limit)),
-            Action::Menu(menu::Kind::Limit(limit)),
+    c.panel([30, 244, w, 111], PANEL, LINE);
+    if let Some(job) = auto.queue.jobs.front() {
+        let paused = auto.paused || mode != Mode::After;
+        let heading = if paused { "Paused" } else { job.phase.label() };
+        c.label(
+            48,
+            259,
+            w - 427,
+            &format!(
+                "{heading}    {}    {} left",
+                job.name(),
+                auto.queue.jobs.len()
+            ),
+            -16,
+            if paused { LILAC } else { TEXT },
         );
+        if paused && !a.playback.running() && !auto.locked() {
+            c.button(
+                [width - 419, 254, 128, 32],
+                "Resume queue",
+                Action::Auto(Change::Mode(Mode::After)),
+                true,
+            );
+            c.button(
+                [width - 283, 254, 108, 32],
+                "Skip first",
+                Action::Auto(Change::Skip),
+                false,
+            );
+        } else if mode == Mode::After && !paused {
+            c.button([width - 283, 254, 108, 32], "Pause", Action::Stop, false);
+        }
+        c.button(
+            [width - 167, 254, 118, 32],
+            "View files",
+            Action::Auto(Change::Inspect),
+            false,
+        );
+        let o = job.options;
+        let need = super::space::required(o, job.frames);
+        let peak = super::space::peak(
+            auto.queue
+                .jobs
+                .iter()
+                .filter(|j| j.root == job.root)
+                .map(|j| (j.options, j.frames)),
+        );
+        let state = if paused {
+            job.error.as_deref().unwrap_or(&auto.status)
+        } else {
+            &auto.status
+        };
+        c.label(
+            48,
+            293,
+            w - 36,
+            state,
+            15,
+            if paused { LILAC } else { TEXT },
+        );
+        c.label(
+            48,
+            320,
+            w - 36,
+            &format!(
+                "{}p    {} fps    {}    {} MB next    ~{:.2} GB peak on drive    {}    Retries {}    Skip keeps files.",
+                o.height as u32,
+                o.fps as u32,
+                sound(o.game_audio),
+                need.div_ceil(1_000_000),
+                peak as f64/1e9,
+                free(&job.root),
+                job.retries
+            ),
+            14,
+            DIM,
+        );
+    } else {
+        let status = if !auto.status.is_empty() {
+            auto.status.as_str()
+        } else if mode == Mode::Off {
+            "Automatic recording is off."
+        } else {
+            "Waiting for Strive."
+        };
+        c.label(
+            48,
+            257,
+            w - 36,
+            status,
+            -16,
+            if auto.paused { LILAC } else { TEXT },
+        );
+        let o = a.options;
+        c.label(
+            48,
+            287,
+            w - 36,
+            &format!(
+                "{}p    {} fps    {}    {} per minute",
+                o.height as u32,
+                o.fps as u32,
+                sound(o.game_audio),
+                o.size(3600).trim()
+            ),
+            15,
+            TEXT,
+        );
+        let mb = super::space::minute(o, mode == Mode::Live).div_ceil(1_000_000);
+        let forecast = format!(
+            "Allow about {mb} MB for one minute including temporary files. Longer matches need more space."
+        );
+        c.label(48, 316, w - 36, &forecast, 14, DIM);
     }
-    c.label(48, 340, 155, "Replay archive", -16, TEXT);
-    c.label(
-        388,
-        341,
-        w - 382,
-        "Copies new saves while automatic recording is on.",
-        14,
-        DIM,
-    );
-    c.label(
-        48, 377, w-36,
-        "Limits remove the oldest automatic files in this folder first. The newest video and all logs stay.",
-        14, DIM,
-    );
-    c.label(
-        48,
-        404,
-        w - 36,
-        "Strive saves and manual videos stay untouched. Protect a match in Export & files.",
-        14,
-        DIM,
-    );
 
-    c.panel([30, 459, w, 107], PANEL, LINE);
+    c.panel([30, 365, w, 201], PANEL, LINE);
     let root = a.storage.output(super::settings::Mode::Record, None).ok();
     let (n, bytes, count) = auto
         .stores
         .iter()
         .find(|s| Some(&s.root) == root.as_ref())
         .map_or((0, 0, 0), |s| s.stats());
+    let space = root
+        .as_deref()
+        .map(free)
+        .unwrap_or_else(|| "Folder unavailable".into());
     c.label(
         48,
-        475,
-        w - 227,
+        381,
+        w - 195,
         &format!(
-            "{n} automatic videos    {:.2} GB    {count} replay copies",
+            "{n} automatic videos    {:.2} GB    {count} replay copies    {space}",
             bytes as f64 / 1e9
         ),
         -16,
         TEXT,
     );
     c.button(
-        [width - 203, 469, 154, 32],
+        [width - 189, 375, 140, 32],
         "Open folder",
         Action::Auto(Change::Folder),
         false,
     );
-    c.label(48, 505, w - 36, &a.storage.label(), 14, DIM);
-    let status = if !auto.status.is_empty() {
-        &auto.status
-    } else if mode == Mode::Off {
-        "Automatic recording is off."
-    } else {
-        "Waiting for Strive."
-    };
-    c.label(
-        48,
-        532,
-        w - 36,
-        status,
-        14,
-        if auto.paused { LILAC } else { LIME },
+    c.label(48, 410, w - 36, &a.storage.label(), 14, DIM);
+    c.button(
+        [48, 443, 165, 32],
+        if auto.advanced {
+            "Hide retention"
+        } else {
+            "Advanced retention"
+        },
+        Action::Auto(Change::Advanced),
+        false,
     );
+    let limits = [Limit::Videos, Limit::Size, Limit::Copies];
+    let (rule, hint) = if auto.advanced {
+        for (i, limit) in limits.into_iter().enumerate() {
+            c.dropdown(
+                [229 + 177 * i as i32, 443, 165, 32],
+                &limit.title(auto.value(limit)),
+                Action::Menu(menu::Kind::Limit(limit)),
+            );
+        }
+        (
+            "Limits remove the oldest unprotected automatic files first. Replay copies preserve new saves.",
+            "Busy, protected or newest files can exceed limits. Strive saves, manual videos and frame logs stay.",
+        )
+    } else {
+        let summary = limits
+            .map(|limit| limit.title(auto.value(limit)))
+            .join("    ");
+        c.label(229, 448, w - 219, &summary, 15, TEXT);
+        (
+            "Automatic limits apply after saving. Protect a match to keep its files outside these limits.",
+            "Changing folders leaves earlier files in place. Pending jobs keep their original folder.",
+        )
+    };
+    c.label(48, 486, w - 36, rule, 14, TEXT);
+    c.label(48, 515, w - 36, hint, 14, DIM);
+}
+
+fn sound(enabled: bool) -> &'static str {
+    if enabled {
+        "Game audio requested"
+    } else {
+        "Silent"
+    }
+}
+
+fn free(root: &std::path::Path) -> String {
+    super::space::available(root).map_or_else(
+        |_| "Space unknown".into(),
+        |n| format!("{:.2} GB free", n as f64 / 1e9),
+    )
 }

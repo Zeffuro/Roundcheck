@@ -8,16 +8,21 @@ use windows_sys::{
     w,
 };
 
-pub const BG: u32 = 0x0d1219;
-pub const PANEL: u32 = 0x151d27;
-pub const LINE: u32 = 0x2a3644;
-pub const TEXT: u32 = 0xf1f6fc;
-pub const DIM: u32 = 0xa2b4c8;
-pub const LIME: u32 = 0xbdfa72;
-pub const LILAC: u32 = 0xc3aaff;
-pub const ACTIVE: u32 = 0x233632;
+pub use super::tokens::*;
 pub type Box2 = [i32; 4];
+thread_local! {pub(super) static CONTRAST:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 pub fn color(rgb: u32) -> u32 {
+    let rgb = if CONTRAST.get() {
+        match rgb {
+            BG | PANEL | RAISED => 0x000000,
+            LINE => 0x9caabb,
+            DIM | TEXT => 0xffffff,
+            ACTIVE | HOVER => 0x004368,
+            _ => rgb,
+        }
+    } else {
+        rgb
+    };
     rgb.swap_bytes() >> 8
 }
 pub fn inside([x, y, w, h]: Box2, (mx, my): (i32, i32)) -> bool {
@@ -36,6 +41,7 @@ pub struct Canvas {
     pub h: i32,
     pub(super) d: i32,
     pub hits: Vec<(Box2, Action)>,
+    pub commands: Vec<(String, Action, bool)>,
     pub hover: (i32, i32),
     fonts: Vec<(i32, bool, HFONT)>,
 }
@@ -57,6 +63,7 @@ impl Canvas {
                 h: r.bottom * 96 / d,
                 d,
                 hits: vec![],
+                commands: vec![],
                 hover,
                 fonts: vec![],
             };
@@ -125,7 +132,7 @@ impl Canvas {
             let pen = SelectObject(self.dc, GetStockObject(DC_PEN));
             SetDCBrushColor(self.dc, color(c));
             SetDCPenColor(self.dc, color(edge));
-            let radius = px(16, self.d);
+            let radius = px(6, self.d);
             RoundRect(self.dc, r.left, r.top, r.right, r.bottom, radius, radius);
             SelectObject(self.dc, brush);
             SelectObject(self.dc, pen);
@@ -135,6 +142,7 @@ impl Canvas {
         if s.is_empty() || b[2] <= 0 || b[3] <= 0 {
             return;
         }
+        super::access::labels::push(b, s);
         let bold = size < 0;
         let size = size.abs();
         let data: Vec<_> = s.encode_utf16().chain([0]).collect();
@@ -187,52 +195,65 @@ impl Canvas {
         let over = inside(b, self.hover);
         self.panel(
             b,
-            if over { 0x23303f } else { PANEL },
-            if over { DIM } else { 0x354659 },
+            if over { HOVER } else { PANEL },
+            if over { DIM } else { LINE },
         );
         self.text([x + 9, y, w - 27, h], s, -13, TEXT, false);
         for i in 0..4 {
             self.fill([x + w - 17 + i, y + h / 2 - 2 + i, 8 - 2 * i, 1], DIM);
         }
+        self.commands.push((s.to_owned(), a, false));
         self.hits.push((b, a))
+    }
+    pub fn quiet(&mut self, b: Box2, s: &str, a: Action) {
+        let over = inside(b, self.hover);
+        if over {
+            self.fill(b, HOVER);
+        }
+        self.center(b, s, -14, if over { TEXT } else { INFO });
+        self.commands.push((s.to_owned(), a, false));
+        self.hits.push((b, a))
+    }
+    pub fn field(&mut self, b: Box2, key: &str, value: &str, a: Action) {
+        let [x, y, w, h] = b;
+        let over = inside(b, self.hover);
+        self.fill(b, if over { HOVER } else { PANEL });
+        self.fill([x, y + h - 1, w, 1], if over { INFO } else { LINE });
+        self.text([x + 10, y, w - 45, h], value, 15, TEXT, false);
+        self.center([x + w - 34, y, 34, h], "›", -18, INFO);
+        self.commands.push((format!("{key}    {value}"), a, false));
+        self.hits.push((b, a));
     }
     pub fn segment(&mut self, b: Box2, s: &str, a: Action, on: bool) {
         let over = inside(b, self.hover);
-        self.panel(
-            b,
-            if on {
-                ACTIVE
-            } else if over {
-                0x293644
-            } else {
-                BG
-            },
-            if on { 0x54775a } else { LINE },
-        );
+        let [x, y, w, h] = b;
+        if on || over {
+            self.fill(b, if on { ACTIVE } else { HOVER });
+        }
+        self.fill([x, y + h - 1, w, 1], if on { INFO } else { LINE });
+        if on {
+            self.fill([x, y + h - 2, w, 1], INFO);
+        }
         self.center(
             b,
             s,
-            -14,
-            if on {
-                LIME
-            } else if over {
-                TEXT
-            } else {
-                DIM
-            },
+            if on { -14 } else { 14 },
+            if on || over { TEXT } else { DIM },
         );
+        self.commands.push((s.to_owned(), a, on));
         self.hits.push((b, a))
     }
     pub fn button(&mut self, b: Box2, s: &str, a: Action, primary: bool) {
         let over = inside(b, self.hover);
         let bg = match (primary, over) {
             (true, true) => 0xdaffab,
-            (true, _) => LIME,
+            (true, _) => PRIMARY,
             (_, true) => 0x344459,
             _ => 0x23303f,
         };
         self.panel(b, bg, bg);
         self.center(b, s, -14, if primary { BG } else { TEXT });
+        self.commands.push((s.to_owned(), a, false));
         self.hits.push((b, a))
     }
 }

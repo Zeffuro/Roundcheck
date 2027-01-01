@@ -1,6 +1,6 @@
 # Replay analysis and recording
 
-Roundcheck reads numbered saves in `%LOCALAPPDATA%\GGST\Saved\SaveGames`. The app checks for changes every two seconds and waits for a stable save. Keep playing while you review previous matches, add notes or check replays for later. Press F5 in Replays for a full rescan. To switch accounts, use **⋯ → Link replay folder** and pick one numbered save. Reviews follow the contents of a save even if the slot changes.
+Roundcheck reads numbered saves in `%LOCALAPPDATA%\GGST\Saved\SaveGames`. The app checks for changes every two seconds and waits for a stable save. Keep playing while you review previous matches, add notes or check replays for later. Press F5 in Library for a full rescan. To switch accounts, use **⋯ → Link replay folder** and pick one numbered save. Reviews follow the contents of a save even if the slot changes.
 
 ## Reviewing matches
 
@@ -8,13 +8,13 @@ Roundcheck reads numbered saves in `%LOCALAPPDATA%\GGST\Saved\SaveGames`. The ap
 2. Select your side. Automatic results use confirmed KOs. Choose **Auto** for verified scores or **Unset** to hide a score. A manual win or loss follows your side.
 3. Choose **Analyze** for a fresh observation, **Reuse log** to check for saved data first, or **Record video** for both a movie and a fresh log. Fresh playback runs at normal speed.
 4. Check matches with Space, Shift-click a range or use **⋯ → Check shown**. Filtering keeps hidden matches checked. Enable **Direct DLL** for multiple matches. **Stop player** leaves unfinished items checked.
-5. Open **Frame log** to see paired video. Hover over the graph to preview a moment, click an event or drag to scrub. Space plays or pauses the silent preview. Use **0.5x** for slow motion or step through samples with the arrow keys. The two input rows below the graph use zero-based replay frames, which can differ from the game clock. Timing is approximate. Open the MP4 externally for sound.
+5. Open **Review** to see paired video. Hover over the graph to preview a moment, click an event or drag to scrub. Space plays or pauses the preview. Each recording opens muted. Choose **Unmute** for recorded game audio. Use **0.5x** for slow motion or step through samples with the arrow keys. The two input rows below the graph use zero-based replay frames, which can differ from the game clock. Timing is approximate. Use the **Frame** panel to adjust video alignment one frame at a time. Roundcheck saves the correction for that capture and applies it to exported clips. Reset restores the original timing.
 
-For automatic menu selection use the English menus, default keyboard controls and Saved Replay sorted by Match Date. Keep the game in focus. Direct playback skips those steps and requests an offscreen window. Steam can take focus during startup. Roundcheck asks its own offscreen replay window to close after each match.
+For automatic menu selection use the English menus, default keyboard controls and Saved Replay sorted by Match Date. Keep the game in focus. Direct playback skips those steps and requests an offscreen window. Steam can take focus and the game window can appear briefly during startup. Roundcheck asks its own offscreen replay window to close after each match.
 
-## Patterns
+## Trends
 
-Choose the full library, the selected matchup or checked games. Only verified logs with a detected or manually chosen side count. Use **Checked** to isolate a patch or session. Results follow your overrides. A question mark means the result is unknown.
+Choose the full library, the selected matchup, pinned games or checked games. Pins stay with the match after restarting Roundcheck. Checking a replay adds it to the current batch. Only verified logs with a detected or manually chosen side count. Use **Checked** to isolate a patch or session. Results follow your overrides. A question mark means the result is unknown.
 
 - **Conversions** counts a recognized move at an HP drop followed by a fresh hit reaction within two game frames. The rate measures how often another move starts and damage follows within 60 frames while the reaction continues. Finishing openers and incomplete windows stay out of the rate.
 - **Habits** finds moves where the opponent was guarding, then hit you as your move ended. **Defense** ranks opposing openers by frequency. These observations cannot prove a punish or a guaranteed combo.
@@ -43,14 +43,14 @@ Compact can lose fine detail in motion. High and Max allow hardware encoders to 
 - **Hide player names** blacks out the top 22% including health bars. Check for names elsewhere before sharing. Inputs and health subtitles are optional and separate from the picture.
 - **Choose folder** creates a `Roundcheck recordings` subfolder for future recordings. Previous locations remain searchable. **Use default** returns to `%LOCALAPPDATA%\Roundcheck\roundcheck-data`. Allow extra space for temporary audio and a second copy of the video during muxing.
 
-Use **Export & files → Open recording folder** in Frame log to find `replay.mp4`. Keep `replay.ass` alongside it for subtitles. Keep `observed.csv`, `verified-inputs.json` and `video-ms.json` together for review. The log can contain repeated or missing samples even after both input buffers match.
+Use **Export & files → Open recording folder** in Review to find `replay.mp4`. Keep `replay.ass` alongside it for subtitles. Keep `observed.csv`, `verified-inputs.json` and `video-ms.json` together for review. The log can contain repeated or missing samples even after both input buffers match.
 
 ## Automatic recording
 
 Leave Roundcheck open and pick a mode in **Settings → Automatic**. Both use your recording quality, folder and audio settings.
 
 - **Live matches** watches the Strive window without loading a DLL. FFmpeg continuously encodes a rolling buffer on disk, keeping about five seconds before the match HUD appears. This can include menus. HUD detection is experimental and can miss or split matches. Game audio is optional. Clips have no frame log or subtitles.
-- **After playing** queues new saves while you play. Twelve seconds after Strive closes, Roundcheck starts offline playback with Direct DLL for video and frame logs. Closing Roundcheck clears the queue.
+- **After playing** queues new saves while you play. Twelve seconds after Strive closes, Roundcheck starts offline playback with Direct DLL for video and frame logs. Pending jobs survive a restart. Choose **Resume queue** under **Settings → Automatic**. Enable replay copies to keep a queued save available if Strive reuses its slot.
 
 Live clips include a small `health.json` with estimates from both health bars sampled five times a second, even when names are hidden. Roundcheck checks unpaired clips again as saves and logs arrive. It compares duration and save time, or both health histories when a log is available. These links are estimates. Use **Export & files** to play, unlink or pair a clip yourself. Unlinking prevents automatic relinking. Use offline playback for frame accuracy.
 

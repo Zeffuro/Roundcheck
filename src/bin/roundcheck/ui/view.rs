@@ -1,8 +1,11 @@
+mod library;
 use super::*;
 use Action::*;
+use library::replays;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Section {
+    Practice,
     Replays,
     Feedback,
     Settings,
@@ -13,19 +16,26 @@ pub(super) enum Section {
     Moves,
 }
 
-const TABS: [(Section, &str); 8] = [
-    (Section::Replays, "Replays"),
-    (Section::Feedback, "Feedback"),
-    (Section::Usage, "Usage"),
-    (Section::FrameLog, "Frame log"),
-    (Section::Patterns, "Patterns"),
-    (Section::Moves, "Dustloop"),
-    (Section::History, "History"),
+const TABS: [(Section, &str); 5] = [
+    (Section::Replays, "Library"),
+    (Section::FrameLog, "Review"),
+    (Section::Patterns, "Trends"),
+    (Section::Practice, "Practice"),
     (Section::Settings, "Settings"),
 ];
+fn parent(s: Section) -> Section {
+    match s {
+        Section::History => Section::Replays,
+        Section::Moves | Section::Usage | Section::Feedback => Section::FrameLog,
+        _ => s,
+    }
+}
 
 pub(super) fn cycle(section: Section, back: bool) -> Action {
-    let i = TABS.iter().position(|t| t.0 == section).unwrap_or_default();
+    let i = TABS
+        .iter()
+        .position(|t| t.0 == parent(section))
+        .unwrap_or_default();
     Tab(TABS[(i + if back { TABS.len() - 1 } else { 1 }) % TABS.len()].0)
 }
 
@@ -34,6 +44,14 @@ impl App {
         let filtered = if library { self.filtered().len() } else { 0 };
         let (at, n, visible) = match self.tab {
             Section::Feedback | Section::Settings => return,
+            Section::Practice => return self.practice.scroll(delta),
+            Section::FrameLog if self.log.is_none() => {
+                self.frame = self
+                    .frame
+                    .saturating_add_signed(delta)
+                    .min(self.last_frame());
+                return;
+            }
             Section::Replays if library => (&mut self.first, filtered, self.visible),
             Section::Replays => (
                 &mut self.notes_at,
@@ -64,6 +82,7 @@ impl App {
 }
 
 pub fn paint(a: &mut App, c: &mut Canvas) {
+    CONTRAST.set(a.setup.contrast);
     c.fill([0, 0, c.w, 64], PANEL);
     for (i, h) in [12, 26, 19].into_iter().enumerate() {
         c.fill([24 + i as i32 * 7, 45 - h, 5, h], LIME)
@@ -72,7 +91,12 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
     let gap = ((c.w - 361) / TABS.len() as i32).min(135);
     for (i, (section, title)) in TABS.into_iter().enumerate() {
         let b = [183 + i as i32 * gap, 0, gap, 63];
-        let active = section == a.tab;
+        let active = section == parent(a.tab);
+        let title = if section == Section::Settings && a.setup.available() {
+            "Update ready"
+        } else {
+            title
+        };
         c.center(
             b,
             title,
@@ -92,6 +116,7 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         if active {
             c.fill([b[0] + 14, 61, gap - 28, 3], LIME)
         }
+        c.commands.push((title.into(), Tab(section), active));
         c.hits.push((b, Tab(section)))
     }
     if a.preview {
@@ -104,7 +129,7 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         } else if a.auto.capturing() {
             "Stop live watch"
         } else {
-            "Cancel queue"
+            "Pause queue"
         };
         c.button([c.w - 170, 13, 146, 38], label, Stop, false);
     } else if a.tab == Section::Replays || a.playback.running() {
@@ -140,8 +165,23 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
             if a.playback.running() { Stop } else { Launch },
             false,
         )
+    } else if parent(a.tab) != a.tab || a.tab == Section::FrameLog {
+        c.button(
+            [c.w - 170, 14, 146, 36],
+            "‹  Back    Esc",
+            Review(review::Change::Back),
+            false,
+        )
+    } else {
+        c.button(
+            [c.w - 170, 14, 146, 36],
+            "Jump    Ctrl K",
+            Search(search::Mode::Jump),
+            false,
+        )
     }
     match a.tab {
+        Section::Practice => practice::paint(a, c),
         Section::Feedback => feedback::paint(a, c),
         Section::Settings => settings_view::paint(a, c),
         Section::Replays => replays(a, c),
@@ -176,14 +216,33 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
             &a.status
         };
         c.label(22, y + 7, c.w - 238, status, 13, DIM);
-        c.label(c.w - 222, y + 7, 217, "Art  © ARC SYSTEM WORKS", 12, DIM);
+        c.label(c.w - 222, y + 7, 166, "Art © ARC SYSTEM WORKS", 12, DIM);
+        c.button(
+            [c.w - 55, y + 4, 48, 27],
+            "F1 ?",
+            Search(search::Mode::Help),
+            false,
+        );
     }
+    if let Some((b, _)) = a.focus.as_ref().filter(|hit| c.hits.contains(hit)) {
+        let [x, y, w, h] = *b;
+        for edge in [
+            [x, y, w, 2],
+            [x, y + h - 2, w, 2],
+            [x, y, 2, h],
+            [x + w - 2, y, 2, h],
+        ] {
+            c.fill(edge, WARNING)
+        }
+    }
+    a.commands = std::mem::take(&mut c.commands);
+    search::paint(a, c);
 }
 
 pub fn editor(a: &App, hwnd: HWND) {
     unsafe {
-        let docked = a.tab == Section::FrameLog && a.cursor_frame().is_some();
-        if (!docked && a.tab != Section::Replays) || a.slots.is_empty() {
+        let docked = a.tab == Section::FrameLog && a.review_frame().is_some();
+        if a.search.active() || (!docked && a.tab != Section::Replays) || a.slots.is_empty() {
             ShowWindow(a.editor, SW_HIDE);
             return;
         }
@@ -214,265 +273,8 @@ pub fn editor(a: &App, hwnd: HWND) {
     }
 }
 
-fn replays(a: &mut App, c: &mut Canvas) {
-    let rows = a.filtered();
-    let n = rows.len();
-    c.fill([0, 64, 304, c.h - 100], 0x111822);
-    filters::bar(a, c, n);
-    let pitch = 58;
-    let top = 146;
-    let footer = 38;
-    a.visible = ((c.h - top - footer) / pitch).max(1) as usize;
-    a.first = a.first.min(n.saturating_sub(a.visible));
-    for (row, &j) in rows.iter().skip(a.first).take(a.visible).enumerate() {
-        let s = &a.slots[j];
-        let y = top + row as i32 * pitch;
-        let b = [14, y, 275, pitch - 5];
-        let active = j == a.selected;
-        c.panel(
-            b,
-            if active { ACTIVE } else { PANEL },
-            if active {
-                0x54775a
-            } else if inside(b, c.hover) {
-                DIM
-            } else {
-                LINE
-            },
-        );
-        let opponent = 1 - s.review.side;
-        a.portraits.draw(
-            c,
-            &s.chars[opponent],
-            21,
-            y + 7,
-            39,
-            if opponent == 1 { LILAC } else { LIME },
-        );
-        let fact = a.facts.get(&s.id);
-        let live = a.auto.has_clip(&s.id);
-        let badge = filters::badge(s, fact, false);
-        let checks = !a.preview && s.path.is_some() && (inside(b, c.hover) || a.batch.count() > 0);
-        let right = if checks { 254 } else { 282 };
-        c.label(
-            69,
-            y + 3,
-            right - 69 - if badge.is_empty() { 0 } else { 48 },
-            &format!("vs {}", s.chars[opponent]),
-            -15,
-            if active { LIME } else { TEXT },
-        );
-        if !badge.is_empty() {
-            c.center(
-                [right - 48, y + 4, 48, 21],
-                &badge,
-                -13,
-                if badge.starts_with('W') { LIME } else { LILAC },
-            );
-        }
-        let date = files::short_date(s.date);
-        let name = s.name.trim_end_matches(".sav");
-        c.label(
-            69,
-            y + 25,
-            right - 69 - if fact.is_some() || live { 36 } else { 0 },
-            &format!("{name}    {date}"),
-            13,
-            DIM,
-        );
-        if fact.is_some() || live {
-            c.center(
-                [right - 35, y + 26, 35, 20],
-                if live {
-                    "Live"
-                } else if fact.is_some_and(|f| f.video) {
-                    "Vid"
-                } else {
-                    "Log"
-                },
-                -12,
-                LILAC,
-            );
-        }
-        c.hits.push((b, Select(j)));
-        if checks {
-            let checked = a.batch.checked(s);
-            let area = [254, y + 5, 33, 42];
-            let rect = [260, y + 16, 20, 20];
-            c.panel(
-                rect,
-                if checked { LIME } else { BG },
-                if checked || inside(area, c.hover) {
-                    LIME
-                } else {
-                    DIM
-                },
-            );
-            if checked {
-                c.center(rect, "✓", -15, BG);
-            }
-            if !a.playback.running() {
-                c.hits.push((area, Check(j)));
-            }
-        }
-    }
-    if n == 0 && !a.slots.is_empty() {
-        c.label(22, 212, 260, "No matches for these filters", -16, TEXT);
-        c.label(22, 243, 260, "Your current replay stays open.", 14, DIM);
-        c.button(
-            [22, 285, 150, 34],
-            "Reset filters",
-            Filter(filters::Key::Reset),
-            false,
-        );
-    }
-    if n > a.visible {
-        let h = a.visible as i32 * pitch;
-        c.fill(
-            [
-                296,
-                top + h * a.first as i32 / n as i32,
-                3,
-                (h * a.visible as i32 / n as i32).max(6),
-            ],
-            DIM,
-        )
-    }
-    let x = 330;
-    let w = c.w - x - 26;
-    let Some(s) = a.slots.get(a.selected) else {
-        c.label(x, 132, w, "Your replay library", -32, TEXT);
-        c.label(
-            x,
-            187,
-            w,
-            "Open a REP###.sav or select a replay to link its whole folder.",
-            17,
-            DIM,
-        );
-        c.label(
-            x,
-            222,
-            w,
-            "Try Preview to explore the timeline without opening your saves.",
-            16,
-            DIM,
-        );
-        c.button([x, 285, 150, 42], "Open replay", Open, true);
-        c.button([x + 162, 285, 140, 42], "Try preview", Preview, false);
-        return;
-    };
-    c.label(
-        x,
-        81,
-        w - 400,
-        &format!("{}    v{}", s.name.trim_end_matches(".sav"), s.version),
-        -14,
-        DIM,
-    );
-    c.button(
-        [c.w - 426, 75, 137, 34],
-        "Get feedback",
-        Tab(Section::Feedback),
-        true,
-    );
-    c.dropdown(
-        [c.w - 279, 75, 116, 34],
-        &filters::badge(s, a.facts.get(&s.id), true),
-        Menu(menu::Kind::Score),
-    );
-    c.dropdown(
-        [c.w - 155, 75, 129, 34],
-        "Export & files",
-        Menu(menu::Kind::Files),
-    );
-    let half = (w - 14) / 2;
-    for (i, color) in [LIME, LILAC].into_iter().enumerate() {
-        let left = x + i as i32 * (half + 14);
-        let b = [left, 124, half, 80];
-        let mine = s.review.side == i;
-        c.panel(
-            b,
-            if mine {
-                if i == 0 { ACTIVE } else { 0x2d2842 }
-            } else {
-                PANEL
-            },
-            if mine || inside(b, c.hover) {
-                color
-            } else {
-                LINE
-            },
-        );
-        a.portraits.draw(c, &s.chars[i], left + 7, 130, 68, color);
-        c.label(
-            left + 87,
-            133,
-            half - 95,
-            &format!(
-                "P{}    {}",
-                i + 1,
-                if !mine {
-                    "OPPONENT"
-                } else if s.detected_side == Some(i) && !s.review.manual_side {
-                    "YOUR SIDE (AUTO)"
-                } else {
-                    "YOUR SIDE"
-                }
-            ),
-            -13,
-            color,
-        );
-        c.label(left + 87, 155, half - 95, &s.chars[i], -24, TEXT);
-        c.hits.push((b, Side(i)))
-    }
-    timeline::paint(a, c, x, w, s.review.side);
-    c.label(
-        x,
-        446,
-        w - 320,
-        &format!("Match notes    {}", s.review.notes.len()),
-        -18,
-        TEXT,
-    );
-    c.panel([x, 483, w, (c.h - 532).max(88)], PANEL, LINE);
-    c.panel([x + 13, 497, w - 148, 42], BG, LINE);
-    c.button([x + w - 124, 497, 110, 42], "Add note", Add, false);
-    if s.review.notes.is_empty() {
-        c.label(
-            x + 19,
-            544,
-            w - 38,
-            if a.linked_log().is_some() {
-                "Drag to inspect inputs. Select a marker to review an exchange."
-            } else {
-                "Drag to a frame to add a note. Choose Get feedback for a review."
-            },
-            14,
-            DIM,
-        );
-    }
-    for (j, (i, (frame, note))) in s
-        .review
-        .notes
-        .iter()
-        .enumerate()
-        .rev()
-        .skip(a.notes_at)
-        .enumerate()
-    {
-        let y = 541 + j as i32 * 33;
-        if y + 31 > c.h - 47 {
-            break;
-        }
-        c.label(x + 19, y, 95, &format!("f {frame}"), -14, LIME);
-        c.label(x + 120, y, w - 144, note, 15, TEXT);
-        c.hits.push(([x + 12, y, w - 24, 31], Note(i)))
-    }
-}
-
 pub(super) fn dock(a: &App, c: &mut Canvas) {
-    let Some(frame) = a.cursor_frame() else {
+    let Some(frame) = a.review_frame() else {
         return;
     };
     let slot = &a.slots[a.selected];
@@ -501,7 +303,7 @@ pub(super) fn dock(a: &App, c: &mut Canvas) {
         );
         c.center(
             [x, top + 2, b[2], 21],
-            &format!("f {f}"),
+            &format!("Input {f}"),
             -13,
             if active { TEXT } else { DIM },
         );
@@ -524,14 +326,20 @@ pub(super) fn dock(a: &App, c: &mut Canvas) {
             .and_then(|l| l.clock_sample(&slot.id, f, a.sample))
         {
             c.hits.push((b, LogJump(j as u32)));
+        } else if a.log.is_none() {
+            c.hits.push((b, Jump(f)));
         }
     }
     let left = c.w - 337;
     let notes = &slot.review.notes;
-    let title = notes.iter().rev().find(|r| r.0 == frame).map_or_else(
-        || format!("Match notes   {}", notes.len()),
-        |r| format!("Note   {}", r.1),
-    );
+    let title = if let Some(at) = a.note_frame {
+        format!("Draft    Input {at}")
+    } else {
+        notes.iter().rev().find(|r| r.0 == frame).map_or_else(
+            || format!("Match notes   {}", notes.len()),
+            |r| format!("Note   {}", r.1),
+        )
+    };
     c.label(left, top, 307, &title, -15, TEXT);
     c.panel([left, top + 32, 205, 40], BG, LINE);
     c.button([left + 213, top + 32, 94, 40], "Add note", Add, false);
@@ -594,10 +402,10 @@ mod tests {
 
     #[test]
     fn tab_navigation_reaches_usage_and_wraps_in_both_directions() {
-        assert!(cycle(Section::Replays, false) == Tab(Section::Feedback));
-        assert!(cycle(Section::Feedback, false) == Tab(Section::Usage));
-        assert!(cycle(Section::Usage, true) == Tab(Section::Feedback));
-        assert!(cycle(Section::Usage, false) == Tab(Section::FrameLog));
+        assert!(cycle(Section::Replays, false) == Tab(Section::FrameLog));
+        assert!(cycle(Section::Usage, true) == Tab(Section::Replays));
+        assert!(cycle(Section::Feedback, false) == Tab(Section::Patterns));
+        assert!(cycle(Section::Patterns, false) == Tab(Section::Practice));
         assert!(cycle(Section::Replays, true) == Tab(Section::Settings));
         assert!(cycle(Section::Settings, false) == Tab(Section::Replays));
     }

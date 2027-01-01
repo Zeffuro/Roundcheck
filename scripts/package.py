@@ -26,9 +26,9 @@ def notices(packages):
             continue
         path = Path(package["manifest_path"]).parent
         name = f"{package['name']} {package['version']}"
-        if "MIT" not in package["license"]:
+        if "MIT" not in package["license"] and package["license"] != "Zlib":
             raise ValueError(f"Review license for {name}")
-        for file in ("LICENSE-MIT", "LICENSE-MIT.md", "LICENSE"):
+        for file in ("LICENSE-MIT", "LICENSE-MIT.md", "LICENSE-MIT0", "LICENSE", "LICENSE.md"):
             if (path / file).is_file():
                 text = (path / file).read_text(encoding="utf-8").strip()
                 licenses.setdefault(text, []).append(name)

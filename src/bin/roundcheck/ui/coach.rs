@@ -3,15 +3,36 @@ use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 
 impl App {
-    pub(super) fn export_slices(&mut self) -> Outcome<()> {
+    pub(super) fn export_slices(&mut self, hwnd: HWND, notes: bool) -> Outcome<()> {
         let selected = brief::Match::selected(self)?;
-        self.status = files::export(&slices(&selected)?, "coach-slices")?;
+        let mut data = slices(&selected)?;
+        if notes {
+            add_notes(&mut data, &selected.slot.review.notes);
+        }
+        data["brief"] = Value::String(brief::prompt(self, false)?);
+        if confirm(
+            hwnd,
+            &data,
+            "Up to six moment windows with clipped inputs",
+            notes,
+        )? {
+            self.status = files::export(&data, "coach-slices")?;
+        }
         Ok(())
     }
 
-    pub(super) fn export_coach(&mut self) -> Outcome<()> {
+    pub(super) fn export_coach(&mut self, hwnd: HWND) -> Outcome<()> {
         let selected = brief::Match::selected(self)?;
-        self.status = files::export(&report(&selected), "coach")?;
+        let mut data = report(&selected);
+        data.brief = brief::prompt(self, false)?;
+        if confirm(
+            hwnd,
+            &data,
+            "Full replay inputs and all available observations",
+            false,
+        )? {
+            self.status = files::export(&data, "coach")?;
+        }
         Ok(())
     }
 }
@@ -118,6 +139,66 @@ impl Coverage {
     }
 }
 
+fn confirm(hwnd: HWND, report: &impl Serialize, scope: &str, notes: bool) -> Outcome<bool> {
+    let bytes = serde_json::to_vec(report).map_err(|e| e.to_string())?.len();
+    let policy = if notes {
+        "Matching notes included. Check them for personal details."
+    } else {
+        "No notes."
+    };
+    let text:Vec<_>=format!("{scope}\n{bytes} bytes of JSON. Includes your coach question if set.\n\n{policy}\nNo player profiles, names, videos, subtitle files or source CSV files.\n\nSave this file locally?").encode_utf16().chain([0]).collect();
+    Ok(unsafe {
+        MessageBoxW(
+            hwnd,
+            text.as_ptr(),
+            w!("Export for coaching"),
+            MB_OKCANCEL | MB_ICONINFORMATION,
+        )
+    } == IDOK)
+}
+fn add_notes(data: &mut Value, notes: &[(u32, String)]) {
+    for window in data["windows"].as_array_mut().into_iter().flatten() {
+        let mut selected = vec![];
+        for (frame, text) in notes {
+            if window["inputRuns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(2)
+                .filter(|track| {
+                    track.as_array().is_some_and(|runs| {
+                        runs.iter().any(|r| {
+                            r[0].as_u64()
+                                .zip(r[1].as_u64())
+                                .is_some_and(|(lo, hi)| (lo..hi).contains(&u64::from(*frame)))
+                        })
+                    })
+                })
+                .count()
+                == 2
+            {
+                selected.push(json!({"inputFrame":frame,"note":text}));
+            }
+        }
+        window["notes"] = Value::Array(selected);
+    }
+}
+#[test]
+fn notes_are_scoped_to_shared_half_open_input_ranges() {
+    let mut data = json!({"windows":[{"inputRuns":[[[1,8]],[[3,5]]]}]});
+    add_notes(
+        &mut data,
+        &[
+            (2, "before".into()),
+            (4, "inside".into()),
+            (5, "after".into()),
+        ],
+    );
+    assert_eq!(
+        data["windows"][0]["notes"],
+        json!([{"inputFrame":4,"note":"inside"}])
+    );
+}
 struct Samples<'a>(&'a [log::Sample]);
 
 impl Serialize for Samples<'_> {
@@ -187,6 +268,7 @@ fn report<'a>(selected: &brief::Match<'a>) -> Report<'a> {
             "synthetic": slot.path.is_none(),
             "characters": slot.chars,
             "battleVersion": slot.version,
+            "analysisMoveRevision":crate::move_data::active().revision,
             "stage": slot.stage,
             "mySeat": slot.review.side + 1,
             "observedRoundWins":selected.observations().and_then(log::review::score),

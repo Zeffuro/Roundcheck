@@ -1,4 +1,5 @@
 use super::*;
+use automatic::Phase;
 use settings::{Mode, Options};
 use std::{
     io::{self, Read},
@@ -10,7 +11,7 @@ use std::{
 use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
 enum Update {
-    Stage(String),
+    Stage(String, Option<String>),
     Stop,
     Finished(Outcome<(String, String)>),
 }
@@ -22,6 +23,8 @@ struct Request {
     slot: String,
     mode: Mode,
     recording: bool,
+    phase: Phase,
+    observation: Option<String>,
     stage: String,
     shown: u64,
 }
@@ -119,7 +122,10 @@ fn monitor(child: &mut Child, updates: &mpsc::Sender<Update>) -> Outcome<(String
         };
         for line in String::from_utf8_lossy(&stdout[..end]).lines() {
             if let Some(stage) = report.line(line) {
-                let _ = updates.send(Update::Stage(stage));
+                let id = (report.id.len() == 32
+                    && report.id.bytes().all(|b| b.is_ascii_hexdigit()))
+                .then(|| report.id.clone());
+                let _ = updates.send(Update::Stage(stage, id));
             }
         }
         stdout.drain(..end);
@@ -153,6 +159,8 @@ fn watch(mut child: Child, slot: String, mode: Mode) -> Request {
         slot,
         mode,
         recording: false,
+        phase: Phase::Preparing,
+        observation: None,
         stage: "Checking the selected replay.".into(),
         shown: 0,
     }
@@ -164,6 +172,7 @@ pub(super) struct Playback {
     completed: bool,
     pub latest: Option<PathBuf>,
     root: Option<PathBuf>,
+    expected_id: String,
 }
 
 impl Default for Playback {
@@ -177,6 +186,7 @@ impl Default for Playback {
             completed: false,
             latest: None,
             root: None,
+            expected_id: String::new(),
         }
     }
 }
@@ -190,6 +200,11 @@ fn recording_state(active: bool, stage: &str) -> bool {
 }
 
 impl Playback {
+    pub fn progress(&self) -> Option<(Phase, Option<&str>)> {
+        let r = self.request.as_ref()?;
+        Some((r.phase, r.observation.as_deref()))
+    }
+
     pub fn available(&self, slot: Option<&Slot>) -> bool {
         self.companion.is_some() && slot.and_then(|s| s.path.as_ref()).is_some()
     }
@@ -226,10 +241,13 @@ impl Playback {
         } else {
             root
         };
+        if options.mode == Mode::Record {
+            automatic::space::preflight(&root, options, automatic::space::frames(slot))?;
+        }
         let exe = self
             .companion
             .as_ref()
-            .ok_or("Build the companion to enable verification.")?;
+            .ok_or("Preparing replay. The playback companion is missing.")?;
         let mut cmd = Command::new(exe);
         cmd.arg("play")
             .args(options.flags())
@@ -250,13 +268,14 @@ impl Playback {
             .spawn()
             .map_err(|e| {
                 unsafe { KillTimer(hwnd, 4) };
-                e.to_string()
+                format!("Starting playback companion. {e}")
             })?;
         if !options.direct {
             unsafe { AllowSetForegroundWindow(child.id()) };
         }
         self.completed = false;
         self.root = Some(root);
+        self.expected_id.clone_from(&slot.id);
         self.request = Some(watch(child, slot.name.clone(), options.mode));
         let hint = if options.mode == Mode::Fast {
             "Checking saved logs before starting Strive."
@@ -294,8 +313,10 @@ impl Playback {
         let mut changed = elapsed != request.shown;
         let result = loop {
             match request.updates.try_recv() {
-                Ok(Update::Stage(stage)) => {
+                Ok(Update::Stage(stage, id)) => {
+                    request.observation = id;
                     request.recording = recording_state(request.recording, &stage);
+                    request.phase = request.phase.advance(&stage, request.recording);
                     request.stage = stage;
                     changed = true;
                 }
@@ -328,6 +349,8 @@ impl Playback {
         };
         unsafe { KillTimer(hwnd, 4) };
         let stopped = request.stdin.is_none();
+        let phase = request.phase;
+        let request_mode = request.mode;
         let warning = request
             .stage
             .starts_with("Could not close the offline window.")
@@ -344,8 +367,8 @@ impl Playback {
             Ok(pair) => pair,
             Err(error) => {
                 return Some(match warning {
-                    Some(w) => format!("{w}    {error}"),
-                    None => error,
+                    Some(w) => format!("{w}    {}", phase.failure(&error)),
+                    None => phase.failure(&error),
                 });
             }
         };
@@ -358,6 +381,11 @@ impl Playback {
         if let Ok(csv) = path
             && csv.is_file()
         {
+            if request_mode == Mode::Record
+                && observations::recording_folder(&csv, &self.expected_id).is_none()
+            {
+                return Some("Verifying output. Video or replay receipt missing or invalid. Check the recording folder.".into());
+            }
             self.completed = true;
             self.latest = Some(csv);
             if let Some(reason) = warning.as_deref()
@@ -369,14 +397,13 @@ impl Playback {
                 if message == SILENT || message.contains("Reused the verified log") {
                     message
                 } else {
-                    "Frame log saved. Open Feedback for this replay or Frame log → Latest check."
-                        .into()
+                    "Frame log saved. Open Review to inspect the match.".into()
                 }
             }));
         }
         Some(format!(
-            "{}    Observation CSV unavailable.",
-            warning.unwrap_or(message)
+            "Verifying output. Frame log unavailable. {}",
+            warning.unwrap_or_default()
         ))
     }
 }

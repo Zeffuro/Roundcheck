@@ -166,6 +166,8 @@ fn clock_zero_gaps_and_unlinked_data_never_jump_to_replay() {
         kind: Kind::Burst,
     };
     let mut axis = Axis {
+        markers: None,
+        first: 0,
         area: [8, 255, 336, 40],
         last: 6,
         replay: true,
@@ -229,6 +231,8 @@ fn paired_observation() {
             log.samples.len() - 1
         };
         let axis = Axis {
+            markers: None,
+            first: 0,
             area: [
                 12,
                 29,
@@ -238,6 +242,17 @@ fn paired_observation() {
             last,
             replay,
         };
+        for seat in 0..2 {
+            let filtered = Axis {
+                markers: Some(seat),
+                ..axis
+            };
+            assert!(
+                filtered
+                    .layout(&log, &cache)
+                    .all(|(p, _, _, _)| p.seat == seat)
+            );
+        }
         let mut hits = vec![(axis.area, Action::Seek)];
         for (pin, target, hit, action) in axis.layout(&log, &cache) {
             let s = &log.samples[pin.index];

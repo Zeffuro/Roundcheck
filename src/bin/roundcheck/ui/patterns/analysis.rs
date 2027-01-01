@@ -2,6 +2,7 @@ use super::super::{
     log::{self, Sample, review},
     units,
 };
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(in crate::ui) struct Match {
@@ -9,6 +10,27 @@ pub(in crate::ui) struct Match {
     pub(super) capture: Option<[u8; 32]>,
     pub(super) hits: [Vec<Hit>; 2],
     pub(super) losses: [Vec<Loss>; 2],
+    pub(super) missing_meter: [usize; 2],
+    pub(super) drops: [usize; 2],
+    pub(super) usage: [[Vec<Group>; 4]; 2],
+    pub(super) context: BTreeMap<usize, Context>,
+    pub(super) scaled: bool,
+    pub(super) clean_clocks: bool,
+}
+
+pub(super) struct Group {
+    pub label: String,
+    pub events: Vec<(usize, u32)>,
+}
+
+#[derive(Default)]
+pub(super) struct Context {
+    pub start: u32,
+    pub round: u32,
+    pub gap: Option<f64>,
+    pub moves: [String; 2],
+    pub states: [String; 2],
+    pub guard: [bool; 2],
 }
 
 pub(super) struct Hit {
@@ -16,7 +38,9 @@ pub(super) struct Hit {
     pub frame: u32,
     pub label: String,
     pub damage: u16,
+    pub before: String,
     pub follow: Option<bool>,
+    pub ko: bool,
     pub range: Option<usize>,
     pub reply: Option<(usize, u32, String)>,
 }
@@ -167,6 +191,12 @@ impl Match {
         let kos = review::kos(log);
         let samples = &log.samples;
         let opening = units::opening(log);
+        result.scaled = opening.is_some();
+        result.clean_clocks = log.coverage.as_ref().is_some_and(|seats| {
+            seats
+                .iter()
+                .all(|c| c.conflicts == 0 && c.different == 0 && c.missing == 0)
+        });
 
         let mut starts = vec![[None; 2]; samples.len()];
         for (seat, meter) in usage.moves.iter().enumerate() {
@@ -178,6 +208,7 @@ impl Match {
         }
         for seat in 0..2 {
             let victim = 1 - seat;
+            result.drops[seat] = usage.health[seat].drops.len();
             let mut drops = vec![0; samples.len()];
             for d in &usage.health[victim].drops {
                 drops[d.index as usize] = d.amount;
@@ -207,6 +238,8 @@ impl Match {
                     frame: s.frame,
                     label: label.to_owned(),
                     damage: drops[i],
+                    before: prev.action[victim].trim_start_matches("CmnAct").to_owned(),
+                    ko,
                     follow: follow(samples, i, seat, &starts, &drops, reaction),
                     range: opening
                         .zip(s.observed.as_ref())
@@ -224,8 +257,117 @@ impl Match {
                     tension: state.tension_raw[seat],
                     burst: state.burst_raw[seat],
                 });
+            } else {
+                result.missing_meter[seat] += 1;
             }
         }
+        result.index_examples(log, usage, &starts, opening);
         result
+    }
+
+    fn index_examples(
+        &mut self,
+        log: &log::Log,
+        usage: &log::usage::Summary,
+        starts: &[[Option<&str>; 2]],
+        opening: Option<u32>,
+    ) {
+        let samples = &log.samples;
+        let mut wanted = vec![false; samples.len()];
+        if let Some(first) = wanted.first_mut() {
+            *first = true;
+        }
+        for seat in 0..2 {
+            for h in &self.hits[seat] {
+                wanted[h.index] = true;
+                if let Some((j, ..)) = h.reply {
+                    wanted[j] = true;
+                }
+            }
+            for loss in &self.losses[seat] {
+                wanted[loss.index] = true;
+            }
+            for (dst, meter) in self.usage[seat].iter_mut().zip([
+                &usage.moves[seat],
+                &usage.buttons[seat],
+                &usage.actions[seat],
+            ]) {
+                for row in &meter.rows {
+                    let events = row
+                        .indices
+                        .iter()
+                        .filter_map(|&i| {
+                            let index = i as usize;
+                            let s = samples.get(index)?;
+                            wanted[index] = true;
+                            Some((index, s.frame))
+                        })
+                        .collect();
+                    dst.push(Group {
+                        label: row.label.clone(),
+                        events,
+                    });
+                }
+            }
+            let mut lost = BTreeMap::<_, Vec<_>>::new();
+            for d in &usage.health[seat].drops {
+                wanted[d.index as usize] = true;
+                lost.entry(d.amount)
+                    .or_default()
+                    .push((d.index as usize, d.frame));
+            }
+            for (hp, events) in lost {
+                self.usage[seat][3].push(Group {
+                    label: format!("{hp} HP"),
+                    events,
+                });
+            }
+        }
+        let mut start = 0;
+        for (i, s) in samples.iter().enumerate() {
+            if i > 0
+                && (!review::adjacent(&samples[i - 1], s)
+                    || (samples[i - 1].round != s.round && review::round(log, i) == s.round)
+                    || (samples[i - 1].hp.is_some_and(|hp| hp.contains(&0))
+                        && s.hp.is_some_and(|hp| !hp.contains(&0))))
+            {
+                start = i;
+            }
+            if !wanted[i] {
+                continue;
+            }
+            while s.frame.saturating_sub(samples[start].frame) > 60 {
+                start += 1
+            }
+            let moves = [0, 1].map(|seat| {
+                let mut recent = starts[start..=i]
+                    .iter()
+                    .rev()
+                    .filter_map(|x| x[seat])
+                    .map(|label| label.split("  ").next().unwrap_or(label))
+                    .take(3)
+                    .collect::<Vec<_>>();
+                recent.reverse();
+                recent.join(" > ")
+            });
+            self.context.insert(
+                i,
+                Context {
+                    round: review::round(log, i),
+                    start: samples[start].frame,
+                    gap: opening
+                        .zip(samples[start].observed.as_ref())
+                        .map(|(width, p)| f64::from(p.gap()[0]) / f64::from(width)),
+                    moves,
+                    states: [0, 1]
+                        .map(|seat| s.action[seat].trim_start_matches("CmnAct").to_owned()),
+                    guard: [0, 1].map(|seat| {
+                        samples[start..=i]
+                            .iter()
+                            .any(|p| p.action[seat].contains("Guard"))
+                    }),
+                },
+            );
+        }
     }
 }

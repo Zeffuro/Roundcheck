@@ -2,8 +2,10 @@ use super::*;
 use crate::matching::{Usage, UsageRow};
 use serde_json::{Value, json};
 
+mod heading;
+
 const ROW_TOP: i32 = 252;
-const PITCH: i32 = 45;
+const PITCH: i32 = 50;
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Page {
@@ -14,7 +16,7 @@ pub(super) struct Page {
 
 impl Page {
     fn resize(&mut self, height: i32, len: usize) {
-        self.visible = ((height - 134 - ROW_TOP) / PITCH).max(1) as usize;
+        self.visible = ((height - 96 - ROW_TOP) / PITCH).max(1) as usize;
         self.len = len;
         self.scroll(0);
     }
@@ -30,34 +32,14 @@ impl Page {
         (self.first + self.visible).min(self.len)
     }
 
-    fn controls(&self, c: &mut Canvas, seat: usize, x: i32, w: i32) {
-        if self.len == 0 {
-            return;
-        }
-        let y = c.h - 127;
-        c.label(
-            x + 16,
-            y + 5,
-            w - 223,
-            &format!("{}–{} of {}", self.first + 1, self.end(), self.len),
-            14,
-            DIM,
-        );
+    fn scrollbar(&self, c: &Canvas, x: i32) {
         if self.len <= self.visible {
             return;
         }
-        for (i, label, enabled) in [
-            (0, "Previous", self.first > 0),
-            (1, "Next", self.end() < self.len),
-        ] {
-            let b = [x + w - 206 + i * 99, y, 92, 32];
-            if enabled {
-                let delta = (2 * i - 1) * self.visible as i32;
-                c.button(b, label, Action::PageUsage(seat, delta), false);
-            } else {
-                c.center(b, label, 14, DIM);
-            }
-        }
+        let h = self.visible as i32 * PITCH;
+        let thumb = (h * self.visible as i32 / self.len as i32).max(5);
+        let dy = (h - thumb) * self.first as i32 / (self.len - self.visible) as i32;
+        c.fill([x, ROW_TOP + dy, 3, thumb], DIM);
     }
 }
 
@@ -114,10 +96,10 @@ pub(super) enum Source {
 
 #[derive(Default)]
 pub(super) struct Meter {
-    source: Source,
+    pub(super) source: Source,
     pub(super) data: log::usage::Summary,
     stream_frame: Option<u32>,
-    ranked_drops: [Vec<usize>; 2],
+    pub(super) ranked_drops: [Vec<usize>; 2],
 }
 
 impl Meter {
@@ -170,42 +152,13 @@ impl App {
     }
 }
 
-fn sources(app: &App, c: &mut Canvas) {
-    if app.log.is_some() {
-        for (i, (source, label)) in [
-            (Source::Replay, "Attempts"),
-            (Source::Observed, "Moves"),
-            (Source::Actions, "States"),
-            (Source::Buttons, "Buttons"),
-            (Source::Health, "HP lost"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            c.segment(
-                [c.w - 626 + i as i32 * 94, 82, 86, 36],
-                label,
-                Action::UsageSource(source),
-                source == app.meter.source,
-            );
-        }
-    } else {
-        c.button(
-            [c.w - 345, 82, 180, 36],
-            "Open CSV or JSONL",
-            Action::Log,
-            false,
-        );
-    }
-}
-
-enum Rows<'a> {
+pub(super) enum Rows<'a> {
     Replay(&'a Usage),
     Log(&'a log::usage::Meter),
     Health(&'a log::health::Health, &'a [usize]),
 }
 impl Rows<'_> {
-    fn row(&self, i: usize) -> (String, &[u32], bool, usize) {
+    pub(super) fn row(&self, i: usize) -> (String, &[u32], bool, usize) {
         match self {
             Self::Replay(data) => {
                 let row = &data.rows[i];
@@ -235,114 +188,18 @@ impl Rows<'_> {
 }
 
 pub(super) fn paint(app: &mut App, c: &mut Canvas) {
-    sources(app, c);
+    if !heading::paint(app, c) {
+        return;
+    }
     let source = app.meter.source;
     let slot = app.slots.get(app.selected);
     let log = app.log.as_ref().filter(|_| source != Source::Replay);
-    let title = match source {
-        Source::Replay => "Attempts",
-        Source::Observed => "Moves used",
-        Source::Actions => "Log actions",
-        Source::Buttons => "Log buttons",
-        Source::Health => "HP lost",
-    };
-    c.label(26, 79, 181, title, -27, TEXT);
-    let compact = app.log.is_some() && c.w < 1060;
-    let subtitle = if let Some(log) = log {
-        if let Some(slot) = slot
-            && log.replay_id.as_deref() == Some(&slot.id)
-        {
-            slot.name.trim_end_matches(".sav").to_owned()
-        } else if compact {
-            "Imported".into()
-        } else {
-            log.source.to_owned()
-        }
-    } else {
-        if let Some(error) = &app.input_error {
-            c.label(
-                27,
-                140,
-                c.w - 54,
-                &format!("Inputs unavailable. {error}"),
-                17,
-                DIM,
-            );
-            c.button(
-                [27, 189, 160, 38],
-                "Go to replays",
-                Action::Tab(Section::Replays),
-                true,
-            );
-            return;
-        }
-        let Some(slot) = slot else {
-            c.label(
-                27,
-                140,
-                c.w - 54,
-                "Choose a replay or open a frame log to compare both players.",
-                17,
-                DIM,
-            );
-            c.button(
-                [27, 189, 160, 38],
-                "Go to replays",
-                Action::Tab(Section::Replays),
-                true,
-            );
-            return;
-        };
-        let name = slot.name.trim_end_matches(".sav");
-        if compact {
-            name.to_owned()
-        } else {
-            format!("{name}     {}", files::date(slot.date))
-        }
-    };
-    c.label(
-        212,
-        87,
-        if app.log.is_some() {
-            c.w - 846
-        } else {
-            c.w - 570
-        },
-        &subtitle,
-        -15,
-        DIM,
-    );
-    c.button(
-        [c.w - 156, 82, 130, 36],
-        "Export JSON",
-        Action::Export,
-        false,
-    );
-    let basis = match source {
-        Source::Observed => {
-            "Counts recognized move state changes. Follow-ups count separately. Select States for all recorded names, including unmapped moves."
-        }
-        Source::Replay => {
-            "Inputs show attempts. Execution is unconfirmed. Shares include all attack presses. Simultaneous buttons count once."
-        }
-        Source::Actions => {
-            "Hover to see move names and animation phases. Only confirmed moves count in Moves."
-        }
-        Source::Buttons => {
-            "Counts new attack buttons in this log. Simultaneous buttons count once. Missing samples can affect totals."
-        }
-        Source::Health => {
-            "Largest observed HP drops for each player. Select a row to inspect the frame. A drop can include chip or self-damage."
-        }
-    };
-    c.label(27, 119, c.w - 54, basis, 14, DIM);
-
+    c.fill([c.w / 2, 164, 1, c.h - 260], LINE);
     let w = (c.w - 68) / 2;
     let mut detail = None;
     for (seat, color) in [LIME, LILAC].into_iter().enumerate() {
         let x = 26 + seat as i32 * (w + 16);
         let mut page = app.reference.pages[seat];
-        c.panel([x, 156, w, c.h - 241], PANEL, LINE);
         if let Some(log) = log {
             let title = log
                 .characters
@@ -351,7 +208,14 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
                     || format!("Player {}", seat + 1),
                     |name| format!("P{}    {name}", seat + 1),
                 );
-            c.label(x + 16, 166, w - 170, &title, -19, color);
+            c.label(
+                x + 16,
+                if source == Source::Health { 166 } else { 182 },
+                w - 170,
+                &title,
+                -19,
+                color,
+            );
         }
         let (data, total, len, unit, heading, empty) = if source == Source::Health {
             let health = &app.meter.data.health[seat];
@@ -359,7 +223,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
             c.label(
                 x + 16,
                 195,
-                w - 32,
+                w - 170,
                 &format!("{} observed drops", order.len()),
                 13,
                 DIM,
@@ -374,29 +238,21 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
                 health.lost as usize,
                 order.len(),
                 "HP lost",
-                "WHEN",
+                "When",
                 empty,
             )
-        } else if let Some(log) = log {
+        } else if log.is_some() {
             let (data, unit, heading) = match source {
-                Source::Observed => (&app.meter.data.moves[seat], "moves", "OBSERVED MOVE"),
-                Source::Actions => (&app.meter.data.actions[seat], "states", "RECORDED STATE"),
-                _ => (&app.meter.data.buttons[seat], "presses", "NEW BUTTONS"),
+                Source::Observed => (&app.meter.data.moves[seat], "moves", "Observed move"),
+                Source::Actions => (&app.meter.data.actions[seat], "states", "Recorded state"),
+                _ => (&app.meter.data.buttons[seat], "presses", "New buttons"),
             };
-            let info = if log.samples.is_empty() {
-                "Input stream only".into()
-            } else {
-                format!(
-                    "{} samples    {} missing frames",
-                    log.samples.len(),
-                    log.missing
-                )
-            };
-            c.label(x + 16, 195, w - 32, &info, 13, DIM);
             let empty = if source == Source::Observed {
                 "No recognized move names. Check States or Attempts."
             } else if !data.available {
                 "No usable readings for this player."
+            } else if source == Source::Actions {
+                "No recorded state changes."
             } else {
                 "No recorded presses."
             };
@@ -455,9 +311,9 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
                 data.rows.len(),
                 "presses",
                 if data.attack_presses > data.unmatched {
-                    "COMMAND AND MOVE"
+                    "Command and move"
                 } else {
-                    "NEW BUTTONS"
+                    "New buttons"
                 },
                 empty,
             )
@@ -469,7 +325,12 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
             _ => unit,
         };
         c.center(
-            [x + w - 143, 166, 134, 27],
+            [
+                x + w - 143,
+                if source == Source::Replay { 166 } else { 182 },
+                134,
+                27,
+            ],
             &format!("{total} {unit}"),
             -16,
             TEXT,
@@ -477,18 +338,23 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
         page.resize(c.h, len);
         c.fill([x + 14, 225, w - 28, 1], LINE);
         c.center([x + 8, 226, 36, 25], "#", -12, DIM);
-        c.label(x + 48, 229, w - 180, heading, -12, DIM);
+        let heading = if len > page.visible {
+            format!("{heading}    {} to {} of {len}", page.first + 1, page.end())
+        } else {
+            heading.to_owned()
+        };
+        c.label(x + 48, 229, w - 180, &heading, -13, DIM);
         c.center(
             [x + w - 128, 226, 54, 25],
             if source == Source::Health {
                 "HP"
             } else {
-                "COUNT"
+                "Count"
             },
             -12,
             DIM,
         );
-        c.center([x + w - 74, 226, 64, 25], "SHARE", -12, DIM);
+        c.center([x + w - 74, 226, 64, 25], "Share", -12, DIM);
         if len == 0 {
             c.center([x, ROW_TOP + 26, w, 44], empty, 16, DIM);
         }
@@ -504,7 +370,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
             };
             let target = jump_frame(frames, current);
             if inside(area, c.hover) {
-                c.panel(area, 0x293644, LINE);
+                c.fill(area, ACTIVE);
                 detail = Some(match log.and_then(|l| l.samples.get(target as usize)) {
                     Some(_) if source == Source::Health => format!("{label}    {count} HP lost"),
                     Some(s) if source == Source::Actions => {
@@ -570,30 +436,34 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
             );
             let span = w - 64;
             let width = (percent * f64::from(span) / 100.).round() as i32;
-            c.fill([x + 48, y + 32, span, 6], LINE);
+            c.fill([x + 48, y + 34, span, 2], LINE);
             c.fill(
-                [x + 48, y + 32, width.max(1), 6],
+                [x + 48, y + 33, width.max(1), 4],
                 if unmatched { DIM } else { color },
             );
         }
-        page.controls(c, seat, x, w);
+        page.scrollbar(c, x + w - 4);
         app.reference.pages[seat] = page;
     }
-    let hint = if source == Source::Health {
-        "Each bar shows the share of this player's observed HP loss. Gaps in the log can reduce totals."
-    } else if log.is_some() {
-        "Select a row to inspect the next occurrence in this log. Log totals are separate from the selected replay."
-    } else {
-        "Select a row to jump to the replay. Select it again to cycle through presses. Tied candidates share one row."
-    };
-    c.label(
-        27,
-        c.h - 74,
-        c.w - 54,
-        detail.as_deref().unwrap_or(hint),
-        14,
-        DIM,
-    );
+    if let Some(detail) = detail {
+        c.label(27, c.h - 74, c.w - 54, &detail, 14, INFO);
+    } else if let Some(log) = log {
+        let note = if source == Source::Health {
+            "Share of each player's observed HP loss. Gaps can reduce totals."
+        } else if log.missing > 0 {
+            "Missing frames can affect totals."
+        } else {
+            ""
+        };
+        c.label(
+            27,
+            c.h - 74,
+            c.w - 54,
+            &format!("Frame log totals only    {note}"),
+            14,
+            DIM,
+        );
+    }
 }
 pub(super) fn row_label(row: &UsageRow, unmatched: bool) -> String {
     if let Some(keys) = &row.buttons {
@@ -654,6 +524,17 @@ mod tests {
         pages[0].resize(620, 0);
         pages[0].scroll(1);
         assert_eq!(pages[0].end(), 0);
+    }
+
+    #[test]
+    fn full_rows_leave_room_for_frame_details_at_every_resize_boundary() {
+        let mut page = Page::default();
+        for height in 620..=1080 {
+            page.resize(height, 100);
+            let bottom = ROW_TOP + page.visible as i32 * PITCH;
+            assert!(bottom <= height - 74);
+            assert!(bottom + PITCH > height - 96);
+        }
     }
 
     #[test]

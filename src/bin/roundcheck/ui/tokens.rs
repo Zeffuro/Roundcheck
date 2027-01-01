@@ -1,0 +1,13 @@
+pub const BG: u32 = 0x0b0f14;
+pub const PANEL: u32 = 0x111820;
+pub const ACTIVE: u32 = 0x1e3545;
+pub const HOVER: u32 = 0x202b36;
+pub const RAISED: u32 = 0x18212b;
+pub const LINE: u32 = 0x2a3948;
+pub const TEXT: u32 = 0xf2f5f7;
+pub const DIM: u32 = 0xa9bacb;
+pub const PRIMARY: u32 = 0xb8f36b;
+pub const INFO: u32 = 0x86c3ff;
+pub const WARNING: u32 = 0xf2c35d;
+pub const LIME: u32 = 0x77e1d3;
+pub const LILAC: u32 = 0xffa4ac;

@@ -1,5 +1,12 @@
 use super::*;
 
+fn r_edge(hwnd: HWND, d: i32) -> i32 {
+    let mut rect = RECT::default();
+    unsafe {
+        GetClientRect(hwnd, &mut rect);
+    }
+    rect.right - px(350, d)
+}
 fn space_action(
     tab: Section,
     repeat: bool,
@@ -14,6 +21,12 @@ fn space_action(
 }
 
 pub fn event(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    if msg == WM_GETOBJECT {
+        return access::object(hwnd, wp, lp);
+    }
+    if msg == WM_DESTROY {
+        access::shutdown(hwnd);
+    }
     APP.with(|cell| {
         let mut state = cell.try_borrow_mut().ok()?;
         dispatch(state.as_mut()?, hwnd, msg, wp, lp)
@@ -60,9 +73,46 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             return Some(0);
         }
     }
+    if a.search.active()
+        && !(msg == WM_KEYDOWN && wp == VK_BROWSER_BACK as usize)
+        && matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR | WM_MOUSEWHEEL)
+    {
+        let close = msg == WM_KEYDOWN
+            && wp == VK_RETURN as usize
+            && matches!(a.focus, Some((_, Action::Search(_))));
+        a.focus = None;
+        if close {
+            a.search.mode = None;
+        } else if let Err(e) = search::input(a, hwnd, msg, wp as u16) {
+            a.status = e;
+        }
+        view::editor(a, hwnd);
+        unsafe {
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+        }
+        return Some(0);
+    }
+    let back = msg == WM_APPCOMMAND && ((lp >> 16) & 0xfff) == 1
+        || msg == WM_XBUTTONUP && wp >> 16 == 1
+        || msg == WM_KEYDOWN && wp == VK_BROWSER_BACK as usize;
     let action = match msg {
+        _ if back && a.search.active() => {
+            a.search.mode = None;
+            None
+        }
+        _ if back => Some(Action::Review(review::Change::Back)),
+        WM_COMMAND if lp == a.editor as isize && wp >> 16 == 0x300 => {
+            if unsafe { GetWindowTextLengthW(a.editor) } == 0 {
+                a.note_frame = None;
+            } else if a.note_frame.is_none() {
+                a.note_frame = Some(a.frame);
+            }
+            None
+        }
         WM_PAINT => {
+            access::begin(hwnd);
             a.hits = Canvas::paint(hwnd, a.hover, |c| view::paint(a, c));
+            access::paint(hwnd, a);
             unsafe {
                 InvalidateRect(a.editor, std::ptr::null(), 1);
             }
@@ -75,8 +125,57 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             }
             return Some(a.brush as isize);
         }
-        WM_SIZE => None,
+        access::REQUEST => {
+            if wp == 0 {
+                unsafe {
+                    SetFocus(hwnd);
+                }
+                return Some(0);
+            }
+            let Some((b, action)) = access::target(a, wp) else {
+                return Some(0);
+            };
+            if lp == 0 {
+                if let Action::SearchItem(i) = action {
+                    a.search.at = i;
+                }
+                a.focus = Some((b, action));
+                unsafe {
+                    SetFocus(hwnd);
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+                return Some(0);
+            }
+            if matches!(action, Action::Menu(_) | Action::NotationMenu) {
+                menu::pick(a, hwnd, action, b)
+            } else {
+                Some(action)
+            }
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            unsafe {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            return None;
+        }
+        WM_SIZE => {
+            if wp == SIZE_MINIMIZED as usize && a.player.playing() {
+                a.player.toggle();
+            }
+            None
+        }
         WM_TIMER if wp == 6 => {
+            let clip = a.clip.poll();
+            let setup_changed = a.setup.poll() || clip.is_some();
+            if let Some(status) = clip {
+                a.status = status;
+                if a.finish_clip {
+                    unsafe {
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    }
+                    return Some(0);
+                }
+            }
             let changed = match a.tick_auto(hwnd) {
                 Ok(changed) => changed,
                 Err(e) => {
@@ -91,7 +190,7 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
                 }
                 return Some(0);
             }
-            if !a.watch_changes() && !changed {
+            if !a.watch_changes() && !changed && !setup_changed {
                 return Some(0);
             }
             None
@@ -118,6 +217,9 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         }
         WM_TIMER if wp == 1 => {
             a.poll(hwnd);
+            if a.scan.is_none() {
+                a.open_startup_log();
+            }
             None
         }
         WM_TIMER if wp == 2 => {
@@ -164,6 +266,7 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             None
         }
         WM_LBUTTONDOWN => {
+            a.focus = None;
             a.pressed = None;
             a.show_tip = false;
             unsafe {
@@ -199,6 +302,11 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
             unsafe { SetFocus(hwnd) };
             match action {
                 Action::Menu(_) | Action::NotationMenu => menu::pick(a, hwnd, action, bounds),
+                Action::Select(i)
+                    if !a.preview && unsafe { GetKeyState(VK_CONTROL as i32) } < 0 =>
+                {
+                    Some(Action::Check(i))
+                }
                 Action::Select(i) | Action::Check(i)
                     if !a.preview && unsafe { GetKeyState(VK_SHIFT as i32) } < 0 =>
                 {
@@ -250,7 +358,9 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
                 ScreenToClient(hwnd, &mut p);
             }
             let steps = -((wp >> 16) as i16 as i32) / 120;
-            if a.tab == Section::Usage {
+            if a.tab == Section::FrameLog && p.x >= r_edge(hwnd, d) {
+                a.review.scroll(steps * 3)
+            } else if a.tab == Section::Usage {
                 let mut r = RECT::default();
                 unsafe { GetClientRect(hwnd, &mut r) };
                 a.reference.pages[usize::from(p.x >= r.right / 2)].scroll(steps * 3);
@@ -258,19 +368,81 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
                 a.scroll(steps * 3, p.x < px(308, d));
                 if a.tab == Section::FrameLog {
                     a.positioned = true;
+                    if let Some(log) = &a.log {
+                        a.review.follow(log, a.sample);
+                    }
                     a.sync_cursor();
                     a.seek_player();
                 }
             }
             None
         }
+        WM_SYSKEYDOWN | WM_KEYDOWN if wp == VK_F10 as usize => menu::pick(
+            a,
+            hwnd,
+            Action::Menu(menu::Kind::Commands),
+            [20, 64, 100, 0],
+        ),
         WM_KEYDOWN => {
             let n = a.slots.len();
+            if wp == VK_RETURN as usize && a.focus.is_some_and(|hit| !a.hits.contains(&hit)) {
+                a.focus = None;
+                return Some(0);
+            }
             match wp as u16 {
                 VK_TAB if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 => Some(view::cycle(
                     a.tab,
                     unsafe { GetKeyState(VK_SHIFT as i32) } < 0,
                 )),
+                VK_TAB if !a.hits.is_empty() => {
+                    let n = a.hits.len();
+                    let reverse = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
+                    let current = a
+                        .focus
+                        .and_then(|hit| a.hits.iter().position(|v| *v == hit));
+                    a.focus = Some(
+                        a.hits[match current {
+                            None if reverse => n - 1,
+                            None => 0,
+                            Some(i) if reverse => (i + n - 1) % n,
+                            Some(i) => (i + 1) % n,
+                        }],
+                    );
+                    unsafe {
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    }
+                    return Some(0);
+                }
+                VK_K if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 => {
+                    Some(Action::Search(search::Mode::Jump))
+                }
+                VK_ESCAPE => Some(Action::Review(review::Change::Back)),
+                VK_N if unsafe { GetKeyState(VK_CONTROL as i32) } < 0
+                    && unsafe { IsWindowVisible(a.editor) } != 0 =>
+                {
+                    unsafe {
+                        SetFocus(a.editor);
+                    }
+                    return Some(0);
+                }
+                VK_F1 => Some(Action::Search(search::Mode::Help)),
+                VK_A if a.tab == Section::Replays
+                    && !a.preview
+                    && unsafe { GetKeyState(VK_CONTROL as i32) } < 0 =>
+                {
+                    Some(Action::CheckAll)
+                }
+                VK_R if a.tab == Section::Replays => {
+                    menu::pick(a, hwnd, Action::Menu(menu::Kind::Score), [335, 75, 120, 34])
+                }
+                VK_RETURN if let Some((b, action)) = a.focus.filter(|hit| a.hits.contains(hit)) => {
+                    if matches!(action, Action::Menu(_) | Action::NotationMenu) {
+                        menu::pick(a, hwnd, action, b)
+                    } else {
+                        Some(action)
+                    }
+                }
+                VK_RETURN if a.tab == Section::Replays => Some(Action::Tab(Section::FrameLog)),
                 VK_F5 if a.tab == Section::Replays => Some(Action::Refresh),
                 VK_F6 => {
                     a.portraits.refresh(hwnd, true, true);
@@ -318,6 +490,9 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
         _ => return None,
     };
     if msg != WM_MOUSEMOVE {
+        if action.is_some() {
+            a.focus = None;
+        }
         a.hits.clear();
     }
     if let Some(action) = action

@@ -108,6 +108,23 @@ pub fn run(preview: bool, tray: bool) -> Result<(), Box<dyn std::error::Error>> 
                 }
                 0 => break,
                 _ => {
+                    if msg.message == WM_KEYDOWN && msg.hwnd != hwnd && GetParent(msg.hwnd) == hwnd
+                    {
+                        use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+                        match msg.wParam as u16 {
+                            VK_RETURN | VK_ESCAPE | VK_TAB | VK_F10 => {
+                                SetFocus(hwnd);
+                                if msg.wParam as u16 == VK_RETURN {
+                                    super::ui::save_note(hwnd);
+                                }
+                                if matches!(msg.wParam as u16, VK_TAB | VK_F10) {
+                                    PostMessageW(hwnd, WM_KEYDOWN, msg.wParam, msg.lParam);
+                                }
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }

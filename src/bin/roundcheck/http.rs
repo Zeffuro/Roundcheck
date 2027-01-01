@@ -6,7 +6,7 @@ use std::{
 };
 use windows_sys::{Win32::Networking::WinHttp::*, w};
 
-fn download(host: &str, path: &str, limit: u64) -> io::Result<Vec<u8>> {
+pub(super) fn download(host: &str, path: &str, limit: u64) -> io::Result<Vec<u8>> {
     let host: Vec<_> = host.encode_utf16().chain([0]).collect();
     let deadline = Instant::now() + Duration::from_secs(15);
     let session = session()?;
@@ -136,6 +136,12 @@ pub(super) fn request(connection: &Handle, name: &str) -> io::Result<Handle> {
 }
 
 pub(super) fn response(connection: &Handle, name: &str, deadline: Instant) -> io::Result<Response> {
+    let (status, response) = receive(connection, name, deadline)?;
+    check_status(status)?;
+    Ok(response)
+}
+
+fn receive(connection: &Handle, name: &str, deadline: Instant) -> io::Result<(u32, Response)> {
     if Instant::now() >= deadline {
         return Err(io::ErrorKind::TimedOut.into());
     }
@@ -154,8 +160,54 @@ pub(super) fn response(connection: &Handle, name: &str, deadline: Instant) -> io
             null_mut(),
         ))?;
     }
-    check_status(status)?;
-    Ok(Response { request, deadline })
+    Ok((status, Response { request, deadline }))
+}
+
+pub(super) fn release_asset(path: &str, size: usize) -> io::Result<Vec<u8>> {
+    let session = session()?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let connect = |host: &str| {
+        let wide = host.encode_utf16().chain([0]).collect::<Vec<_>>();
+        Handle::new(unsafe { WinHttpConnect(session.0, wide.as_ptr(), 443, 0) })
+    };
+    let origin = connect("github.com")?;
+    let (status, resp) = receive(&origin, path, deadline)?;
+    let cdn;
+    let body = if matches!(status, 301 | 302 | 303 | 307 | 308) {
+        let mut buf = [0u16; 8192];
+        let mut n = size_of_val(&buf) as u32;
+        check(unsafe {
+            WinHttpQueryHeaders(
+                resp.request.0,
+                WINHTTP_QUERY_LOCATION,
+                null(),
+                buf.as_mut_ptr().cast(),
+                &mut n,
+                null_mut(),
+            )
+        })?;
+        let url =
+            String::from_utf16(&buf[..n as usize / 2]).map_err(|_| io::ErrorKind::InvalidData)?;
+        let (host, path) = url
+            .strip_prefix("https://")
+            .and_then(|s| s.split_once('/'))
+            .ok_or(io::ErrorKind::InvalidData)?;
+        if !matches!(
+            host,
+            "release-assets.githubusercontent.com" | "objects.githubusercontent.com"
+        ) || !path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        cdn = connect(host)?;
+        response(&cdn, &format!("/{path}"), deadline)?
+    } else {
+        check_status(status)?;
+        resp
+    };
+    let mut bytes = Vec::new();
+    body.take(size as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub(super) fn check_status(status: u32) -> io::Result<()> {

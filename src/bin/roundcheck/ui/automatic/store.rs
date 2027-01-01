@@ -147,10 +147,14 @@ impl Item {
 }
 
 pub(super) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    write_bytes(path, &serde_json::to_vec(value)?)
+}
+
+pub(super) fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), super::now_ms()));
     let mut f = File::create_new(&tmp)?;
     let result = (|| {
-        serde_json::to_writer(&mut f, value)?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
         fs::rename(&tmp, path)
@@ -249,11 +253,25 @@ impl Store {
         replay: Option<String>,
         path: &Path,
     ) -> io::Result<()> {
+        super::super::library::check_folder(path.parent().ok_or_else(invalid)?)
+            .map_err(|_| invalid())?;
         let file = File::options()
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)?;
         let identity = identify(&file)?;
+        if kind == Kind::Offline
+            && let Some(old) = self.items.iter().find(|i| i.kind == kind && i.key == key)
+        {
+            return if old.replay == replay
+                && old.identity == identity
+                && old.path(&self.root)? == path
+            {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
         let keep = replay
             .as_deref()
             .is_some_and(|id| self.protected(id) == Some(true));
@@ -277,7 +295,6 @@ impl Store {
         {
             return Err(invalid());
         }
-        super::super::library::check_folder(path.parent().unwrap()).map_err(|_| invalid())?;
         self.items.push(item);
         if let Err(e) = write_json(&self.index, &self.items) {
             self.items.pop();

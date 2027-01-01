@@ -128,14 +128,14 @@ impl App {
             .iter()
             .enumerate()
             .filter_map(|(i, s)| {
-                self.filters
-                    .matches(
+                (self.review.includes(self, i)
+                    && self.filters.matches(
                         s,
                         self.facts.get(&s.id),
                         matches!(self.filters.status, Status::Video | Status::Inputs)
                             && self.auto.has_clip(&s.id),
-                    )
-                    .then_some(i)
+                    ))
+                .then_some(i)
             })
             .collect()
     }
@@ -167,20 +167,25 @@ impl App {
         self.reveal();
     }
     pub(super) fn change_filter(&mut self, key: Key) {
+        self.review.groups = false;
         let f = &mut self.filters;
         match key {
             Key::Matchup(i) => f.pair = i.and_then(|i| self.slots.get(i)).map(|s| s.chars.clone()),
             Key::Result(r) => f.result = r,
             Key::Version(v) => f.version = v,
             Key::Status(status) => f.status = status,
-            Key::Reset => *f = Default::default(),
+            Key::Reset => {
+                *f = Default::default();
+                self.review.groups = false;
+                self.review.only_pins = false;
+            }
         }
         self.refilter();
         if !self.playback.running() {
             self.status = if self.batch.count() > 0 {
                 self.queue_status()
             } else {
-                "Filters only change the list. Checked matches stay queued.".into()
+                "Filters updated.".into()
             };
         }
     }

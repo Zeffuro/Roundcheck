@@ -19,6 +19,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         (196, "General", 0),
         (320, "Recording", 1),
         (444, "Automatic", 2),
+        (568, "Updates", 3),
     ] {
         c.segment(
             [x, 76, 116, 34],
@@ -27,18 +28,30 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             a.settings_page == page,
         );
     }
-    c.label(
-        width - 191,
-        81,
-        161,
-        concat!("Roundcheck   ", env!("CARGO_PKG_VERSION")),
-        -14,
-        DIM,
-    );
+    if a.settings_page == 3 {
+        c.label(
+            width - 191,
+            81,
+            161,
+            concat!("Roundcheck   ", env!("CARGO_PKG_VERSION")),
+            -14,
+            DIM,
+        );
+    } else {
+        c.button(
+            [width - 205, 76, 175, 34],
+            "Check for updates",
+            Action::Setup(setup::Change::Check),
+            false,
+        );
+    }
+    if a.settings_page == 3 {
+        return setup::paint(a, c, width);
+    }
     if a.settings_page == 2 {
         return automatic::paint(a, c, width);
     }
-    c.panel([30, 122, w, 79], PANEL, LINE);
+    c.fill([30, 122, w, 1], LINE);
     c.label(48, 133, 145, "Playback", -16, TEXT);
     for (mode, label, offset, width) in [
         (Mode::Normal, "Analyze", 0, 108),
@@ -70,9 +83,9 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         );
     } else {
         let hint = match o.mode {
-            Mode::Normal => "Collect fresh frame data at normal speed.",
-            Mode::Record => "Save an MP4 and log. Run Install FFmpeg.cmd if needed.",
-            Mode::Fast => "Recheck saved logs. Play at 1x if needed.",
+            Mode::Normal => "New frame log at 1x.",
+            Mode::Record => "MP4 and frame log. Requires FFmpeg.",
+            Mode::Fast => "Play at 1x only if the log is missing.",
         };
         c.label(
             48,
@@ -81,7 +94,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             &format!(
                 "{hint}    {}",
                 if o.direct {
-                    "Offscreen playback closes Strive after the match."
+                    "Offscreen playback closes Strive afterward."
                 } else {
                     "Choose Direct DLL for a queue."
                 }
@@ -94,7 +107,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         recording(a, c, width);
         return;
     }
-    c.panel([30, 217, w, 128], PANEL, LINE);
+    c.fill([30, 217, w, 1], LINE);
     c.label(48, 231, 142, "Character art", -16, TEXT);
     c.segment(
         [196, 226, 125, 34],
@@ -118,7 +131,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         196,
         367,
         width - 425,
-        "Profiles stay on this replay and are excluded from feedback.",
+        "This replay only. Excluded from feedback.",
         14,
         DIM,
     );
@@ -180,7 +193,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
         245,
         486,
         w - 215,
-        "Roster checked daily. Dustloop cached for 7 days. Artwork refreshes after 30 days.",
+        "Roster daily    Dustloop every 7 days    Art every 30 days",
         14,
         DIM,
     );
@@ -200,20 +213,13 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             false,
         );
     }
-    c.label(
-        30,
-        554,
-        w,
-        "Replays and feedback stay on this PC. Source links open in your browser.",
-        15,
-        DIM,
-    );
+    c.label(30, 554, w, "Replays and feedback stay on this PC.", 15, DIM);
 }
 
 fn recording(a: &App, c: &mut Canvas, width: i32) {
     let w = width - 60;
     let o = a.options;
-    c.panel([30, 214, w, 204], PANEL, LINE);
+    c.fill([30, 214, w, 1], LINE);
     for (y, label, title, kind, hint) in [
         (
             221,
@@ -281,7 +287,7 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
         Action::ToggleMask,
         o.mask_hud,
     );
-    c.panel([30, 430, w, 78], PANEL, LINE);
+    c.fill([30, 430, w, 1], LINE);
     c.label(48, 441, 184, "New recordings", -17, TEXT);
     c.label(
         245,
@@ -319,7 +325,7 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
     let info = if o.mask_hud {
         "The top 22% is covered, including health. Check for other names before sharing."
     } else {
-        "Hiding names covers the top 22%, including health bars. Check for names elsewhere before sharing."
+        "Hiding names covers the top 22%, including health bars."
     };
     c.label(31, 518, w, info, 15, if o.mask_hud { LILAC } else { DIM });
     let status = if o.mode != Mode::Record {
@@ -329,12 +335,10 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
     } else {
         match o.quality {
             Quality::Compact => "Compact saves space. Fast motion may lose detail.",
-            Quality::High => {
-                "High is recommended for frame review. Choose 60 fps to keep more frames."
-            }
+            Quality::High => "Recommended for frame review at 60 fps.",
             Quality::Max => "Max doubles the High bitrate for more detail in fast motion.",
         }
         .into()
     };
-    c.label(31, 548, w, &status, -15, LIME);
+    c.label(31, 548, w, &status, 15, TEXT);
 }

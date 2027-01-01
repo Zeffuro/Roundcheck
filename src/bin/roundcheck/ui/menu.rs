@@ -5,6 +5,8 @@ use filters::{Key, Status};
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Library,
+    Share,
+    Commands,
     Clips,
     Clip(automatic::ClipRef),
     Limit(automatic::Limit),
@@ -161,7 +163,40 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
                 );
             }
         }
+        Menu(Kind::Commands) => return a.commands.clone(),
+        Menu(Kind::Share) => {
+            push("Copy coach summary", CopyFeedback(false), false);
+            if a.slots
+                .get(a.selected)
+                .is_some_and(|s| !s.review.notes.is_empty())
+            {
+                push("Copy summary with notes", CopyFeedback(true), false);
+                if a.linked_log().is_some() {
+                    push("Moment JSON with matching notes", SliceNotes, false);
+                }
+            }
+            if a.linked_log().is_some() {
+                push("Moment JSON", Slices, false);
+            }
+            push("Full match JSON", FullData, false);
+        }
         Menu(Kind::Files) => {
+            if a.recording_csv.is_some() && a.linked_log().is_some() {
+                push("Open MP4 with sound", Clip(clip::Change::Open), false);
+                if a.tab == Section::FrameLog {
+                    push(
+                        "Compact clip with subtitles (up to 720p)",
+                        Clip(clip::Change::Compact),
+                        false,
+                    );
+                    push("Clip 8s around cursor", Clip(clip::Change::Save), false);
+                    push(
+                        "Clip 8s with subtitle track",
+                        Clip(clip::Change::Subtitles),
+                        false,
+                    );
+                }
+            }
             if a.linked_log().is_some() {
                 push("Export unmapped moves", Evidence, false);
             }
@@ -172,9 +207,8 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
                 if a.tab == Section::Replays {
                     push("Export replay JSON", Export, false);
                 }
-                if a.tab != Section::FrameLog || a.linked_log().is_some() {
-                    push("Export slices", Slices, false);
-                    push("Export full data", FullData, false);
+                if a.tab != Section::FrameLog || a.linked_log().is_some() || a.log.is_none() {
+                    push("Share for coaching…", Menu(Kind::Share), false);
                 }
             }
             if let Some(slot) = a.slots.get(a.selected) {
@@ -245,7 +279,7 @@ pub(super) fn pick(a: &App, hwnd: HWND, action: Action, [x, y, _, h]: Box2) -> O
         let next = items
             .get((choice as usize).checked_sub(1)?)
             .map(|row| row.1)?;
-        if matches!(next, Menu(Kind::Clips | Kind::Clip(_))) {
+        if matches!(next, Menu(_) | NotationMenu) {
             pick(a, hwnd, next, [x, y, 0, h])
         } else {
             Some(next)
@@ -259,6 +293,26 @@ pub(super) fn tip(c: &mut Canvas) {
     };
     let text = match action {
         Menu(Kind::Encoder) => settings_view::ENCODER_HINT,
+        Review(review::Change::Expand(_)) => "Show or hide the games in this set.",
+        Review(review::Change::Exchange(_)) => "HP loss can include chip damage and self-damage.",
+        CopyFeedback(false) => "Copies a summary without names, profiles or notes.",
+        CopyFeedback(true) => "Includes your notes. Check them before sharing.",
+        PreviewAudio => "Play the recording's audio. New previews start muted.",
+        Action::Quality(_) => "High at 60 fps is recommended for frame review.",
+        Clip(clip::Change::Save) => "Three seconds before and five after. Names may be visible.",
+        Review(review::Change::Markers) => "Cycle timeline pins between P1, P2 and both players.",
+        Review(review::Change::Group) => "Group nearby games with the same known rival and patch.",
+        Review(review::Change::Pin) => "Pin to compare in Trends. Recording checks stay separate.",
+        Review(review::Change::Offset(_)) => {
+            "Shift the preview and clips. Replay inputs stay unchanged."
+        }
+        Review(review::Change::Loop) => "Set start and end at two different video positions.",
+        Review(review::Change::Pane(review::Pane::Frame)) => {
+            "Reference timings may differ from this replay patch."
+        }
+        Practice(practice::Change::Save) => {
+            "Save a local drill pointing to this exact captured exchange."
+        }
         Menu(Kind::Subtitles) => "Switchable subtitles keep the video image clear.",
         Menu(Kind::State) => "Live clips count as video. They do not create a frame log.",
         Menu(Kind::Limit(_)) => "Oldest automatic files first. Protected matches stay.",

@@ -205,6 +205,8 @@ fn record(
     queue::publish(
         &dir.join("verified-inputs.json"),
         &serde_json::json!({
+            "roundcheck":env!("CARGO_PKG_VERSION"),"steamBuild":roundcheck::strive::STEAM_BUILD,
+            "gameSha256":roundcheck::strive::SHA256,
             "version":1,"requested":slot.name(),"requestedSha256":slot.hash,"frames":reference.frames,
             "observedSha256":queue::digest(&queue::read(&dir.join("observed.csv"),queue::CSV_LIMIT)?),
             "bothInputStreamsMatched":true,"observationFinished":result.is_ok(),

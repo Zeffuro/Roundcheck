@@ -234,13 +234,20 @@ fn around(app: &Match, log: &log::Log, seat: usize, m: Moment, output: &mut Stri
     }
 }
 
-pub(super) fn frame_data(rows: &[crate::moves::Move], label: &str) -> Option<String> {
+pub(super) fn unique<'a>(
+    rows: &'a [crate::moves::Move],
+    label: &str,
+) -> Option<&'a crate::moves::Move> {
     let command = label.split_once("  ").map_or(label, |(key, _)| key);
     let mut matched = rows.iter().filter(|m| m.input == command);
     let row = matched.next()?;
     if matched.next().is_some() {
         return None;
     }
+    Some(row)
+}
+pub(super) fn frame_data(rows: &[crate::moves::Move], label: &str) -> Option<String> {
+    let row = unique(rows, label)?;
     let field = |raw: &str| {
         let s = raw.trim();
         if s.is_empty()
@@ -265,7 +272,19 @@ pub(super) fn frame_data(rows: &[crate::moves::Move], label: &str) -> Option<Str
 }
 
 pub(super) fn prompt(app: &App, include_notes: bool) -> Outcome<String> {
-    Ok(render(&Match::selected(app)?, include_notes))
+    let mut text = render(&Match::selected(app)?, include_notes);
+    if !app.search.question.is_empty() {
+        let _ = writeln!(text, "My question    {}", app.search.question);
+    }
+    if let Ok(setup) = practice::recipe(app, app.sample) {
+        let _ = writeln!(text, "Selected example    {setup}");
+    }
+    let _ = writeln!(
+        text,
+        "Move mapping revision {}. Reference data may be newer than the patch. Suggest one training test with a measurable goal.",
+        crate::move_data::active().revision
+    );
+    Ok(text)
 }
 
 pub(super) fn render(app: &Match, include_notes: bool) -> String {

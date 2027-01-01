@@ -1,4 +1,6 @@
+mod audio;
 mod decoder;
+mod output;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +24,7 @@ const SEEK_INTERVAL: Duration = Duration::from_millis(80);
 #[derive(Default)]
 pub(super) struct Player {
     path: Option<PathBuf>,
+    audio: audio::Audio,
     stream: Option<decoder::Stream>,
     worker: Option<JoinHandle<()>>,
     history: VecDeque<(u64, Rc<Vec<u8>>)>,
@@ -56,7 +59,9 @@ impl Player {
     }
 
     pub(super) fn close(&mut self) {
+        self.audio.mute();
         *self = Self {
+            audio: std::mem::take(&mut self.audio),
             worker: self.worker.take(),
             hidden: self.hidden,
             half_speed: self.half_speed,
@@ -93,6 +98,7 @@ impl Player {
         if !self.visible() {
             return;
         }
+        self.audio.stop();
         self.playing = false;
         self.clock = None;
         self.pending = None;
@@ -137,6 +143,7 @@ impl Player {
         if let Some((frame, _)) = self.pending.take() {
             self.restart(frame);
         }
+        self.audio.stop();
         self.playing = !self.playing;
         self.clock = None;
         self.waiting = None;
@@ -147,8 +154,23 @@ impl Player {
     }
 
     pub(super) fn toggle_speed(&mut self) {
+        self.audio.stop();
         self.half_speed = !self.half_speed;
         self.clock = None;
+    }
+
+    pub(super) fn toggle_audio(&mut self) {
+        if self.visible() && self.error.is_none() {
+            self.audio.toggle();
+        }
+    }
+
+    pub(super) fn audio_label(&self) -> &'static str {
+        self.audio.label()
+    }
+
+    pub(super) fn audio_status(&self) -> &'static str {
+        self.audio.status()
     }
 
     pub(super) fn speed_label(&self) -> &'static str {
@@ -190,8 +212,19 @@ impl Player {
             return None;
         }
         match result {
-            Ok(time) => time,
+            Ok(time) => {
+                if self.playing
+                    && self.clock.is_some()
+                    && let Some(path) = &self.path
+                {
+                    self.audio.sync(path, self.position, self.half_speed);
+                } else if self.ended {
+                    self.audio.stop();
+                }
+                time
+            }
             Err(error) => {
+                self.audio.mute();
                 self.stream = None;
                 self.playing = false;
                 self.error = Some(error);
@@ -212,7 +245,7 @@ impl Player {
                 return Ok(None);
             }
             let path = self.path.clone().ok_or("Recording unavailable.")?;
-            let (stream, worker) = decoder::start(path, self.next)?;
+            let (stream, worker) = decoder::start(path, self.next, decoder::Track::Video)?;
             self.next_start = Some(now + SEEK_INTERVAL);
             self.stream = Some(stream);
             self.worker = Some(worker);
