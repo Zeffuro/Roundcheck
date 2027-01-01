@@ -2,40 +2,8 @@ use super::*;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 
-impl App {
-    pub(super) fn export_slices(&mut self, hwnd: HWND, notes: bool) -> Outcome<()> {
-        let selected = brief::Match::selected(self)?;
-        let mut data = slices(&selected)?;
-        if notes {
-            add_notes(&mut data, &selected.slot.review.notes);
-        }
-        data["brief"] = Value::String(brief::prompt(self, false)?);
-        if confirm(
-            hwnd,
-            &data,
-            "Up to six moment windows with clipped inputs",
-            notes,
-        )? {
-            self.status = files::export(&data, "coach-slices")?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn export_coach(&mut self, hwnd: HWND) -> Outcome<()> {
-        let selected = brief::Match::selected(self)?;
-        let mut data = report(&selected);
-        data.brief = brief::prompt(self, false)?;
-        if confirm(
-            hwnd,
-            &data,
-            "Full replay inputs and all available observations",
-            false,
-        )? {
-            self.status = files::export(&data, "coach")?;
-        }
-        Ok(())
-    }
-}
+mod export;
+pub(super) use export::Scope;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,23 +107,6 @@ impl Coverage {
     }
 }
 
-fn confirm(hwnd: HWND, report: &impl Serialize, scope: &str, notes: bool) -> Outcome<bool> {
-    let bytes = serde_json::to_vec(report).map_err(|e| e.to_string())?.len();
-    let policy = if notes {
-        "Matching notes included. Check them for personal details."
-    } else {
-        "No notes."
-    };
-    let text:Vec<_>=format!("{scope}\n{bytes} bytes of JSON. Includes your coach question if set.\n\n{policy}\nNo player profiles, names, videos, subtitle files or source CSV files.\n\nSave this file locally?").encode_utf16().chain([0]).collect();
-    Ok(unsafe {
-        MessageBoxW(
-            hwnd,
-            text.as_ptr(),
-            w!("Export for coaching"),
-            MB_OKCANCEL | MB_ICONINFORMATION,
-        )
-    } == IDOK)
-}
 fn add_notes(data: &mut Value, notes: &[(u32, String)]) {
     for window in data["windows"].as_array_mut().into_iter().flatten() {
         let mut selected = vec![];
@@ -270,7 +221,8 @@ fn report<'a>(selected: &brief::Match<'a>) -> Report<'a> {
             "battleVersion": slot.version,
             "analysisMoveRevision":crate::move_data::active().revision,
             "stage": slot.stage,
-            "mySeat": slot.review.side + 1,
+            "mySeat": slot.local_side().map(|side| side + 1),
+            "reviewSeat": slot.review.side + 1,
             "observedRoundWins":selected.observations().and_then(log::review::score),
             "resourceScale": "For supported captures, full tension is 10000 and full burst is 15000. Values outside those ranges are unverified.",
             "roundCounter":"Raw sample counter can advance on the finishing hit. Use confirmed KO transitions in the brief for round outcomes.",
@@ -312,11 +264,10 @@ fn range(log: &log::Log, i: usize, last: u32) -> std::ops::Range<usize> {
     lo..hi
 }
 
-fn slices(selected: &brief::Match) -> Outcome<Value> {
+fn slices(selected: &brief::Match, full: Report) -> Outcome<Value> {
     let log = selected
         .observations()
         .ok_or("Play this replay first to export observed moments.")?;
-    let full = report(selected);
     let obs = full.observations.ok_or("Missing paired data.")?;
     let mut events = Vec::new();
     for seat in [selected.slot.review.side, 1 - selected.slot.review.side] {
@@ -419,7 +370,7 @@ mod tests {
         assert_eq!(range(&log, 178, 180), 175..200);
     }
 
-    fn observed() -> log::Log {
+    pub(super) fn observed() -> log::Log {
         let csv = "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p1_y,p1_face,p2_rec,p2_action_id,p2_x,p2_y,p2_face,p1_tension_raw,p1_burst_raw,p2_tension_raw,p2_burst_raw,p1_hp,p2_hp,p1_bbs,p2_bbs
 1,7,0,0,0,4,-55,0,0,0,5,50,5,1,10,20,30,40,420,420,Stand,Stand
 1,8,1,1,24,7,-50,0,0,4,5,45,5,1,10,20,30,40,420,420,NmlAtk5A,Stand
@@ -445,7 +396,7 @@ mod tests {
         });
         let mut slot = Slot::from_entry(&entry, None).unwrap();
         slot.path = Some("C:/PRIVATE_PATH/PRIVATE_PLAYER.sav".into());
-        slot.review.side = 1;
+        slot.choose_side(Some(1)).unwrap();
         slot.review.result = 2;
         slot.review.notes.push((1, "PRIVATE_NOTE".into()));
         slot.review.profiles[1] = Some("https://puddle.farm/PRIVATE_PROFILE".into());
@@ -460,12 +411,12 @@ mod tests {
         };
         assert!(brief::render(&selected, true).contains("PRIVATE_NOTE"));
         if selected.observations().is_some() && meter.data.health[1].lost > 0 {
-            let compact = slices(&selected).unwrap();
+            let compact = slices(&selected, report(&selected)).unwrap();
             assert!(compact["windows"][0]["samples"].is_array());
             assert!(compact["windows"][0]["inputRuns"].is_array());
             assert!(!compact.to_string().contains("PRIVATE_"));
         } else if selected.observations().is_none() {
-            assert!(slices(&selected).is_err());
+            assert!(slices(&selected, report(&selected)).is_err());
         }
         let encoded = serde_json::to_string(&report(&selected)).unwrap();
         for secret in ["PRIVATE_", "puddle.farm", &slot.id, "RAW_PAYLOAD"] {
@@ -474,6 +425,22 @@ mod tests {
         let data: Value = serde_json::from_str(&encoded).unwrap();
         assert_eq!(data["brief"], brief::render(&selected, false));
         data
+    }
+
+    #[test]
+    fn unknown_side_is_a_viewpoint_only() {
+        let slot = crate::model::preview().unwrap().remove(0);
+        let selected = brief::Match {
+            slot: &slot,
+            runs: &Default::default(),
+            reference: &Default::default(),
+            meter: &Default::default(),
+            log: None,
+        };
+        let report = report(&selected);
+        assert!(report.context["mySeat"].is_null());
+        assert_eq!(report.context["reviewSeat"], 1);
+        assert!(!report.brief.contains("I am P1"));
     }
 
     #[test]

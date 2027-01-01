@@ -125,6 +125,7 @@ enum Action {
     ToggleAudio,
     Overlay(settings::Overlay),
     RecordingFolder,
+    ExportFolder,
     Profile(settings::ProfileAction, usize),
     CopyFeedback(bool),
     LoadMatchup,
@@ -136,6 +137,7 @@ enum Action {
     LogJump(u32),
     Select(usize),
     Side(usize),
+    AutoSide,
     Open,
     Folder,
     Refresh,
@@ -379,7 +381,7 @@ impl App {
         let Some(slot) = self.slots.get_mut(i) else {
             return;
         };
-        self.review.reset();
+        self.review.reset(slot.review.side);
         self.search.question.clear();
         self.selected = i;
         self.frame = 0;

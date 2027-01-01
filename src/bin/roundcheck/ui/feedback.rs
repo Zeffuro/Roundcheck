@@ -109,7 +109,17 @@ fn basis(log: &log::Log, count: &log::review::Conflicts) -> String {
     }
 }
 
-fn summary(c: &mut Canvas, log: &log::Log, side: usize, cache: &landmarks::Cache) {
+fn players(slot: &Slot) -> [&'static str; 2] {
+    match slot.local_side() {
+        Some(0) => ["You", "Them"],
+        Some(1) => ["Them", "You"],
+        _ => ["P1", "P2"],
+    }
+}
+
+fn summary(c: &mut Canvas, log: &log::Log, slot: &Slot, cache: &landmarks::Cache) {
+    let side = slot.review.side;
+    let labels = players(slot);
     use log::review;
     let kos = &cache.kos;
     let bursts = review::bursts(log);
@@ -134,8 +144,10 @@ fn summary(c: &mut Canvas, log: &log::Log, side: usize, cache: &landmarks::Cache
             .to_string()
     };
     let uses = format!(
-        "Burst starts    You {}    Them {}",
+        "Burst starts    {} {}    {} {}",
+        labels[side],
         count(side),
+        labels[1 - side],
         count(1 - side)
     );
     c.fill([30, 159, 212, 61], PANEL);
@@ -222,7 +234,13 @@ fn losses(a: &App, c: &mut Canvas, s: &Slot, log: &log::Log) {
     if h.available {
         let _ = write!(totals, "    {} HP lost", h.lost);
     }
-    c.label(30, 225, 270, "Your largest HP losses", -17, TEXT);
+    let labels = players(s);
+    let title = if s.local_side().is_some() {
+        "Your largest HP losses"
+    } else {
+        "Largest HP losses"
+    };
+    c.label(30, 225, 270, title, -17, TEXT);
     c.label(300, 227, w - 270, &totals, 14, DIM);
     if groups.is_empty() {
         let label = if h.available {
@@ -265,7 +283,8 @@ fn losses(a: &App, c: &mut Canvas, s: &Slot, log: &log::Log) {
             TEXT,
         );
         let mut tags = Vec::new();
-        for (seat, who) in [(side, "You"), (1 - side, "Them")] {
+        for seat in [side, 1 - side] {
+            let who = labels[seat];
             if let Some(label) = nearby(log, &data.moves[seat], m) {
                 tags.push(format!("{who}  {label}"));
             }
@@ -298,7 +317,11 @@ fn losses(a: &App, c: &mut Canvas, s: &Slot, log: &log::Log) {
 
 fn frequent(a: &App, c: &mut Canvas, s: &Slot, seat: usize, x: i32, w: i32) {
     let mine = seat == s.review.side;
-    let who = if mine { "Your" } else { "Their" };
+    let who = match s.local_side() {
+        None => players(s)[seat],
+        Some(i) if seat == i => "Your",
+        _ => "Their",
+    };
     let color = if mine { LIME } else { LILAC };
     let observed = a
         .linked_log()
@@ -434,11 +457,18 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             [109 + seat as i32 * 167, 118, 158, 33],
             &format!("P{}    {character}", seat + 1),
             Action::Side(seat),
-            seat == side,
+            s.local_side() == Some(seat),
         );
     }
-    let source = if s.path.is_none() {
-        "Synthetic preview".to_owned()
+    let source = if s.local_side().is_none() {
+        let basis = if s.path.is_none() {
+            "Preview"
+        } else if linked.is_some() {
+            "Frame log"
+        } else {
+            "Inputs"
+        };
+        format!("{basis}    Viewing P{}. Pick your side.", side + 1)
     } else {
         linked
             .map(|log| basis(log, &a.landmarks.conflicts))
@@ -454,7 +484,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
     );
     if let Some(log) = linked {
         losses(a, c, s, log);
-        summary(c, log, side, &a.landmarks);
+        summary(c, log, s, &a.landmarks);
     } else {
         input_only(a, c, s);
     }

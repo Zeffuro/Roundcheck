@@ -68,7 +68,9 @@ pub(super) fn result(slot: &Slot, fact: Option<&Fact>) -> (usize, Option<[u32; 2
     let Some(score) = fact.and_then(|f| f.score) else {
         return (0, None);
     };
-    let side = slot.review.side;
+    let Some(side) = slot.local_side() else {
+        return (0, None);
+    };
     let [a, b] = [score[side], score[1 - side]];
     (
         if a > b {
@@ -244,9 +246,12 @@ mod tests {
             result: Some(2),
             status: Status::Video,
         };
+        assert_eq!(slot.local_side(), None);
+        assert_eq!(badge(&slot, Some(&fact), false), "");
+        slot.choose_side(Some(0)).unwrap();
         assert_eq!(badge(&slot, Some(&fact), false), "W 2-0");
         assert!(!f.matches(&slot, Some(&fact), false));
-        slot.review.side = 1;
+        slot.choose_side(Some(1)).unwrap();
         assert!(f.matches(&slot, Some(&fact), false));
         assert_eq!(badge(&slot, Some(&fact), false), "L 0-2");
         assert!(!f.matches(&slot, None, false));

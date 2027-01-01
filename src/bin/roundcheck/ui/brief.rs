@@ -273,6 +273,11 @@ pub(super) fn frame_data(rows: &[crate::moves::Move], label: &str) -> Option<Str
 
 pub(super) fn prompt(app: &App, include_notes: bool) -> Outcome<String> {
     let mut text = render(&Match::selected(app)?, include_notes);
+    append_context(app, &mut text);
+    Ok(text)
+}
+
+pub(super) fn append_context(app: &App, text: &mut String) {
     if !app.search.question.is_empty() {
         let _ = writeln!(text, "My question    {}", app.search.question);
     }
@@ -284,22 +289,23 @@ pub(super) fn prompt(app: &App, include_notes: bool) -> Outcome<String> {
         "Move mapping revision {}. Reference data may be newer than the patch. Suggest one training test with a measurable goal.",
         crate::move_data::active().revision
     );
-    Ok(text)
 }
 
 pub(super) fn render(app: &Match, include_notes: bool) -> String {
     let s = app.slot;
     let paired = app.observations();
     let side = s.review.side;
+    let perspective = if s.local_side().is_some() {
+        format!("I am P{} ({}).", side + 1, s.chars[side])
+    } else {
+        format!(
+            "Reviewing P{}. Ask which player I am before giving personal advice.",
+            side + 1
+        )
+    };
     let mut out = format!(
-        "Coach me on this Guilty Gear Strive match. I am P{} ({}). P1 {} vs P2 {}, battle version {}, stage {}. My manually marked result is {}.\n",
-        side + 1,
-        s.chars[side],
-        s.chars[0],
-        s.chars[1],
-        s.version,
-        s.stage,
-        RESULTS[s.review.result]
+        "Coach me on this Guilty Gear Strive match. {perspective} P1 {} vs P2 {}, battle version {}, stage {}. My manually marked result is {}.\n",
+        s.chars[0], s.chars[1], s.version, s.stage, RESULTS[s.review.result]
     );
     if s.path.is_none() {
         out.push_str("Synthetic preview. Use only to demonstrate analysis.\n");

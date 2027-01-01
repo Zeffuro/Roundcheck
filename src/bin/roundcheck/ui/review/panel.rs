@@ -22,6 +22,12 @@ pub(in crate::ui) fn paint(a: &mut App, c: &mut Canvas) {
         );
     }
     let bottom = c.h - 131;
+    if let Some(target) = a.review.pinned {
+        if target.paint(a, c, x, bottom) {
+            return;
+        }
+        a.review.pinned = None;
+    }
     match a.review.pane {
         Pane::Activity => activity(a, c, x, bottom),
         Pane::Summary => summary(a, c, x, bottom),
@@ -93,7 +99,12 @@ fn summary(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
         14,
         DIM,
     );
-    c.label(x, 212, 210, "Your largest HP losses", -16, TEXT);
+    let title = if slot.local_side().is_some() {
+        "Your largest HP losses"
+    } else {
+        "Largest HP losses"
+    };
+    c.label(x, 212, 210, title, -16, TEXT);
     let events = match a.review.markers {
         Some(0) => "P1 events",
         Some(1) => "P2 events",
@@ -267,32 +278,37 @@ fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
             TEXT,
         );
     }
-    let mut over = None;
+    let capture = a.linked_log().and_then(|log| log.capture);
     for (i, j) in (first..len).take(visible).enumerate() {
         let (label, frames, _, count) = rows.row(j);
         if frames.is_empty() {
             continue;
         }
         let y = 255 + i as i32 * 31;
-        let b = [x, y, 320, 30];
         let replay = src == Source::Replay;
         let cursor = if replay { a.frame } else { a.sample as u32 };
         let at = usage::jump_frame(frames, cursor);
-        if inside(b, c.hover) && src == Source::Observed && slot.is_some() {
-            over = Some((y, label.clone()));
-        }
-        if inside(b, c.hover) || frames.contains(&cursor) {
+        let current = frames.contains(&cursor);
+        let target = capture
+            .filter(|_| src == Source::Observed)
+            .map(|capture| MoveRef {
+                capture,
+                seat,
+                index: frames[0],
+            });
+        let (b, button) = move_ref::row_bounds(x, y, target.is_some());
+        if inside(b, c.hover) || current {
             c.fill(b, ACTIVE);
         }
         c.label(
             x + 5,
             y + 3,
-            253,
+            b[2] - 59,
             &label,
             15,
             if seat == 0 { LIME } else { LILAC },
         );
-        c.center([x + 265, y, 53, 30], &count.to_string(), -15, TEXT);
+        c.center([x + b[2] - 50, y, 50, 30], &count.to_string(), -15, TEXT);
         c.hits.push((
             b,
             if replay {
@@ -301,6 +317,9 @@ fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
                 Action::LogJump(at)
             },
         ));
+        if let Some(target) = target {
+            target.button(c, button, &label);
+        }
     }
     c.button([x, bottom - 37, 48, 32], "↑", Act(Change::Next(-1)), false);
     c.button(
@@ -327,54 +346,6 @@ fn activity(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
         );
     }
     a.review.first = first;
-    if let Some((y, label)) = over {
-        reference_tip(a, c, seat, &label, y);
-    }
-}
-fn reference_tip(a: &App, c: &mut Canvas, seat: usize, label: &str, y: i32) {
-    let Some(book) = a.reference.book(seat) else {
-        return;
-    };
-    let x = c.w - 795;
-    let version = a.slots[a.selected].version;
-    let age = if book.expired {
-        "Stale cache"
-    } else if book.cached {
-        "Cached"
-    } else {
-        "Current"
-    };
-    c.panel([x, y - 30, 430, 89], PANEL, INFO);
-    c.label(
-        x + 10,
-        y - 26,
-        410,
-        &format!("{age} Dustloop    Replay v{version}    May differ"),
-        13,
-        DIM,
-    );
-    if let Some(m) = brief::unique(&book.rows, label) {
-        c.label(
-            x + 10,
-            y - 4,
-            410,
-            &format!("{}    {}    Damage {}", m.input, m.name, m.damage),
-            -15,
-            TEXT,
-        );
-        if let Some(data) = brief::frame_data(&book.rows, label) {
-            c.label(x + 10, y + 22, 410, &data, 14, WARNING);
-        }
-    } else {
-        c.label(
-            x + 10,
-            y,
-            410,
-            "No unique command. Check variants in Dustloop.",
-            15,
-            TEXT,
-        );
-    }
 }
 fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
     let Some(log) = &a.log else {
@@ -405,10 +376,18 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
             })
             .unwrap_or_default();
         let detail = landmarks::meter(a, log, seat, a.sample);
+        let target = a
+            .linked_log()
+            .and_then(|log| MoveRef::frame(log, seat, a.sample));
+        let verified = target.is_some_and(|t| t.fighter(a).is_some());
+        let (heading, button) = move_ref::row_bounds(x, y, target.is_some());
+        if let Some(target) = target {
+            target.button(c, button, &detail.label);
+        }
         c.label(
             x,
             y,
-            320,
+            heading[2],
             &format!("P{}    {input}    {}", seat + 1, detail.label),
             -16,
             color,
@@ -416,10 +395,10 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
         let hp = s.hp.map_or_else(String::new, |v| format!("{} HP", v[seat]));
         if let Some(state) = &s.observed {
             let meter = units::meter(state.tension_raw[seat], state.burst_raw[seat]);
-            c.label(x, y + 23, 320, &format!("{hp}    {meter}"), 14, TEXT);
+            c.label(x, y + 27, 320, &format!("{hp}    {meter}"), 14, TEXT);
             c.label(
                 x,
-                y + 45,
+                y + 49,
                 320,
                 &format!(
                     "{}    X {}    Y {}    Clock {}",
@@ -436,23 +415,26 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
                 DIM,
             );
         } else {
-            c.label(x, y + 22, 320, &hp, 14, TEXT);
+            c.label(x, y + 27, 320, &hp, 14, TEXT);
         }
-        if let Some((phase, tint)) = detail.status(s.frame) {
+        if (verified || !detail.has_reference)
+            && let Some((phase, tint)) = detail.status(s.frame)
+        {
             c.label(
                 x,
-                y + 66,
+                y + 70,
                 320,
                 &format!("{phase}    {}", s.action[seat]),
                 -13,
                 tint,
             );
         } else {
-            c.label(x, y + 66, 320, &s.action[seat], 13, DIM);
+            c.label(x, y + 70, 320, &s.action[seat], 13, DIM);
         }
         if let Some(context) = &detail.context {
-            c.label(x, y + 87, 320, context, 14, TEXT);
-        } else if detail.has_reference
+            c.label(x, y + 91, 320, context, 14, TEXT);
+        } else if verified
+            && detail.has_reference
             && let Some(d) = a
                 .reference
                 .rows(seat)
@@ -462,14 +444,14 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
                 .replace("Startup", "Ref. start")
                 .replace("Recovery", "Rec.")
                 .replace("On block", "Block");
-            c.label(x, y + 87, 320, &d, 13, WARNING);
+            c.label(x, y + 91, 320, &d, 13, WARNING);
         } else {
-            c.label(x, y + 87, 320, "Timing unknown", 13, DIM);
+            c.label(x, y + 91, 320, "Timing unknown", 13, DIM);
         }
         if pitch >= 135 {
             c.label(
                 x,
-                y + 108,
+                y + 113,
                 320,
                 &format!("Last move    {}", a.landmarks.last_move(seat, a.sample)),
                 13,

@@ -103,7 +103,7 @@ impl App {
                 result?;
             }
             Clip(change) => self.clip_action(hwnd, change)?,
-            FullData => self.export_coach(hwnd)?,
+            FullData => self.export_coach(hwnd, coach::Scope::Full)?,
             Evidence => {
                 let log = self
                     .linked_log()
@@ -114,7 +114,12 @@ impl App {
                 );
                 self.status = files::export(&report, "unmapped-moves")?;
             }
-            Slices | SliceNotes => self.export_slices(hwnd, action == SliceNotes)?,
+            Slices | SliceNotes => self.export_coach(
+                hwnd,
+                coach::Scope::Moments {
+                    notes: action == SliceNotes,
+                },
+            )?,
             Filter(key) => self.change_filter(key),
             SettingsPage(page) => {
                 self.tab = Section::Settings;
@@ -144,6 +149,11 @@ impl App {
             Mode(_) | ToggleDirect | Encoder(_) | Height(_) | Fps(_) | ToggleAudio | ToggleMask
             | Quality(_) | Overlay(_) => self.configure(action)?,
             RecordingFolder => self.open_recording_folder(hwnd)?,
+            ExportFolder => {
+                let folder = files::exports()?;
+                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                Self::open_media(hwnd, &folder, false)?;
+            }
             Profile(action, seat) => self.profile(hwnd, action, seat)?,
             CopyFeedback(notes) => self.copy_feedback(hwnd, notes)?,
             LoadMatchup => {
@@ -346,10 +356,22 @@ impl App {
                     return Ok(());
                 };
                 match action {
-                    Side(seat) => slot.update(|r| {
-                        r.select_side(seat);
-                        r.manual_side = true;
-                    })?,
+                    Side(seat) => {
+                        slot.choose_side(Some(seat))?;
+                        self.review.choose_player(seat);
+                        self.status = format!(
+                            "You play P{} in this replay. Reset your side in the result menu.",
+                            seat + 1
+                        );
+                    }
+                    AutoSide => {
+                        slot.choose_side(None)?;
+                        self.review.choose_player(slot.review.side);
+                        self.status = match slot.local_side() {
+                            Some(i) => format!("Detected you on P{}.", i + 1),
+                            None => "Side unknown. Pick your character above the timeline.".into(),
+                        };
+                    }
                     SetResult(value) => {
                         slot.update(|r| {
                             r.hide_result = value == 4;
@@ -403,7 +425,7 @@ impl App {
         {
             self.positioned = true;
         }
-        if matches!(action, SetResult(_) | Side(_)) && self.tab == Section::Replays {
+        if matches!(action, SetResult(_) | Side(_) | AutoSide) && self.tab == Section::Replays {
             self.refilter();
         }
         if self.tab != Section::FrameLog {

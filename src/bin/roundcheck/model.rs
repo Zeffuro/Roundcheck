@@ -110,6 +110,24 @@ fn review_path(root: &Path, id: &str) -> Outcome<PathBuf> {
 pub const RESULTS: [&str; 4] = ["Unset", "Win", "Loss", "Draw"];
 
 impl Slot {
+    pub fn local_side(&self) -> Option<usize> {
+        if self.review.manual_side {
+            Some(self.review.side)
+        } else {
+            self.detected_side
+        }
+    }
+
+    pub fn choose_side(&mut self, choice: Option<usize>) -> Outcome<()> {
+        let detected = self.detected_side;
+        self.update(|r| {
+            r.manual_side = choice.is_some();
+            if let Some(side) = choice.or(detected) {
+                r.select_side(side);
+            }
+        })
+    }
+
     pub fn from_entry(v: &Value, path: Option<PathBuf>) -> Outcome<Self> {
         Self::load(v, path, local)
     }
@@ -281,19 +299,23 @@ mod tests {
     fn local_side_is_a_default_and_never_replaces_a_saved_choice() {
         let mut slot =
             Slot::from_entry(&json!({"id":"example","localSide":1,"rival":123}), None).unwrap();
+        assert_eq!(slot.local_side(), Some(1));
         assert_eq!(slot.review.side, 1);
         assert_eq!(slot.export()["side"], 2);
         assert!(slot.export().get("localSide").is_none());
         assert_eq!(slot.rival, Some(123));
         assert!(slot.export().get("rival").is_none());
-        slot.update(|r| {
-            r.select_side(0);
-            r.manual_side = true;
-        })
-        .unwrap();
+        slot.choose_side(Some(0)).unwrap();
+        assert_eq!(slot.local_side(), Some(0));
         let mut saved: Review = serde_json::from_value(json!(slot.review)).unwrap();
         saved.apply_detection(Some(1));
         assert_eq!(saved.side, 0);
+        slot.review.result = 1;
+        slot.choose_side(None).unwrap();
+        assert_eq!(slot.local_side(), Some(1));
+        assert_eq!(slot.review.side, 1);
+        assert_eq!(slot.review.result, 2);
+        assert!(!slot.review.manual_side);
         let mut legacy: Review =
             serde_json::from_value(json!({"side":0,"result":1,"notes":[]})).unwrap();
         legacy.apply_detection(Some(1));

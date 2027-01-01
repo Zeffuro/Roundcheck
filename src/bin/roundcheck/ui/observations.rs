@@ -198,7 +198,12 @@ impl App {
 
     pub(super) fn set_log(&mut self, path: PathBuf, log: log::Log) {
         self.close_player();
-        self.review.reset();
+        let seat = self
+            .slots
+            .get(self.selected)
+            .filter(|s| log.replay_id.as_ref() == Some(&s.id))
+            .map_or(0, |s| s.review.side);
+        self.review.reset(seat);
         self.reference.reset_motions();
         self.meter = usage::Meter::new(&log);
         self.landmarks = landmarks::Cache::new(&log);
@@ -254,7 +259,7 @@ impl App {
             )
         };
         if result as isize <= 32 {
-            return Err("Could not open the recording folder.".into());
+            return Err("Could not open the selected file or folder.".into());
         }
         Ok(())
     }

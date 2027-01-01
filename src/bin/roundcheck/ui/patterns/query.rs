@@ -451,5 +451,5 @@ impl DrillScope {
 }
 
 fn known(s: &Slot) -> bool {
-    s.detected_side.is_some() || s.review.manual_side
+    s.local_side().is_some()
 }

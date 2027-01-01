@@ -7,7 +7,7 @@ A lightweight replay manager for Guilty Gear Strive on Windows.
 ![Ky vs Bridget at frame 3990 with the replay video, health graph, inputs and spacing](.github/screenshots/frame-log.png)
 
 - **Library** picks up new saves while you play. Use ↑ and ↓ to select, Space to check, Shift-click for a range and Enter to review. Select a set score in Rematches to expand it. Pin matches to compare them in Trends.
-- **Review** keeps video, health, inputs and notes on one timeline. Select a loss or move, zoom in and set a loop. Choose **Unmute** to hear recorded audio at normal or half speed.
+- **Review** keeps video, health, inputs and notes on one timeline. Click a note marker to jump to it. Choose **Data** beside a move to see its Dustloop stats. Choose **Unmute** to hear recorded audio at normal or half speed.
 - **Trends** opens a session summary when new replays arrive. Review an example of a common opening, a hit you took or a meter decision, then save it as a drill.
 - **Practice** compares tracked drills with later games in the same matchup and patch. Your notes and targets stay on this PC.
 
@@ -31,7 +31,7 @@ Press **Ctrl+K** to find a replay, move or frame. **F1** explains the shortcuts 
 
 **Quick start** checks your replay folder, playback support and recording tools. Reopen it from **Settings**. Choose **Check for updates** for new versions. Startup checks are optional.
 
-Pick a replay. Roundcheck uses the local Steam save folder and replay index to find your side. Click either character to set it manually. You can already review inputs and add notes. For moves, damage and meter, close Strive, enable **Direct DLL** in Settings and click **Play via DLL**. Use **Reuse log** next time.
+Pick a replay. **YOU** marks your portrait when the local save index identifies your side. Click either character above the match to set it manually. The result menu resets that choice. For moves, damage and meter, close Strive, enable **Direct DLL** in Settings and click **Play via DLL**. Use **Reuse log** next time.
 
 Direct playback loads a DLL into a separate offline Strive session. It requires the [supported Steam build](src/strive.rs) and leaves the game folder alone. Keep it off for the regular replay menus.
 

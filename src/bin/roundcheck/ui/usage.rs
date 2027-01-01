@@ -194,20 +194,24 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
     let source = app.meter.source;
     let slot = app.slots.get(app.selected);
     let log = app.log.as_ref().filter(|_| source != Source::Replay);
+    let local = slot
+        .filter(|_| log.is_none() || app.linked_log().is_some())
+        .and_then(Slot::local_side);
     c.fill([c.w / 2, 164, 1, c.h - 260], LINE);
     let w = (c.w - 68) / 2;
     let mut detail = None;
     for (seat, color) in [LIME, LILAC].into_iter().enumerate() {
         let x = 26 + seat as i32 * (w + 16);
         let mut page = app.reference.pages[seat];
+        let heading = |name: &str| {
+            let you = if local == Some(seat) { "   (You)" } else { "" };
+            format!("P{}    {name}{you}", seat + 1)
+        };
         if let Some(log) = log {
             let title = log
                 .characters
                 .and_then(|pair| crate::roster::packed(usize::from(pair[seat])))
-                .map_or_else(
-                    || format!("Player {}", seat + 1),
-                    |name| format!("P{}    {name}", seat + 1),
-                );
+                .map_or_else(|| format!("Player {}", seat + 1), heading);
             c.label(
                 x + 16,
                 if source == Source::Health { 166 } else { 182 },
@@ -269,14 +273,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
             let data = player(app, slot, seat);
             let name = &slot.chars[seat];
             app.portraits.draw(c, name, x + 14, 169, 48, color);
-            c.label(
-                x + 75,
-                166,
-                w - 219,
-                &format!("P{}    {name}", seat + 1),
-                -19,
-                color,
-            );
+            c.label(x + 75, 166, w - 219, &heading(name), -19, color);
             let summary = if data.has_reference {
                 format!(
                     "{} matched    {} unmatched    {} with facing",

@@ -41,9 +41,25 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
         }
         c.fill([14, y + pitch - 3, b[2], 1], LINE);
         let matchup = s.chars.join(" vs ");
+        let side = s.local_side();
         for (seat, color) in [LIME, LILAC].into_iter().enumerate() {
-            a.portraits
-                .draw(c, &s.chars[seat], 19 + seat as i32 * 41, y + 7, 39, color);
+            let left = 19 + seat as i32 * 42;
+            let mine = side == Some(seat);
+            if mine {
+                c.fill([left - 1, y + 5, 41, 46], PRIMARY);
+            }
+            a.portraits.draw(
+                c,
+                &s.chars[seat],
+                left,
+                y + 6,
+                39,
+                if mine { PRIMARY } else { color },
+            );
+            if mine {
+                c.fill([left, y + 38, 39, 13], PRIMARY);
+                c.center([left, y + 37, 39, 14], "YOU", -11, BG);
+            }
         }
         let text = 109;
         let fact = a.facts.get(&s.id);
@@ -94,8 +110,16 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
                 DIM,
             );
         }
-        c.commands
-            .push((format!("{name}    {matchup}    {badge}"), Select(j), active));
+        let who = match side {
+            Some(0) => "You play P1",
+            Some(1) => "You play P2",
+            _ => "Side unknown",
+        };
+        c.commands.push((
+            format!("{name}    {matchup}    {who}    {badge}"),
+            Select(j),
+            active,
+        ));
         c.hits.push((b, Select(j)));
         if let Some(title) = group {
             let rect = [text - 3, y + 24, right - text + 3, 28];
@@ -218,7 +242,7 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
     for (i, color) in [LIME, LILAC].into_iter().enumerate() {
         let left = x + i as i32 * (half + 14);
         let b = [left, 124, half, 80];
-        let mine = s.review.side == i;
+        let mine = s.local_side() == Some(i);
         if inside(b, c.hover) {
             c.fill(b, HOVER);
         }
@@ -231,9 +255,11 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
             &format!(
                 "P{}    {}",
                 i + 1,
-                if !mine {
+                if s.local_side().is_none() {
+                    "SET MY SIDE"
+                } else if !mine {
                     "OPPONENT"
-                } else if s.detected_side == Some(i) && !s.review.manual_side {
+                } else if !s.review.manual_side {
                     "YOUR SIDE (AUTO)"
                 } else {
                     "YOUR SIDE"

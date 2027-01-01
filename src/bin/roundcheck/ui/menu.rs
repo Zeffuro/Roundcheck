@@ -130,6 +130,14 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
                 for (i, label) in ["Auto", "Win", "Loss", "Draw", "Unset"].iter().enumerate() {
                     push(label, SetResult(i), value == i);
                 }
+                if slot.review.manual_side {
+                    let label = match slot.detected_side {
+                        Some(0) => "Use detected side (P1)",
+                        Some(1) => "Use detected side (P2)",
+                        _ => "Clear my side",
+                    };
+                    push(label, AutoSide, false);
+                }
             }
         }
         NotationMenu => {
@@ -226,6 +234,7 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
                     );
                 }
             }
+            push("Open exports folder", ExportFolder, false);
             push("Open CSV or JSONL…", Log, false);
             if a.playback.latest.is_some() {
                 push("Open latest check", Latest, false);
@@ -321,6 +330,9 @@ pub(super) fn help(action: Action) -> Option<&'static str> {
         History => "Import match results. History contains no inputs or frame data.",
         LoadMatchup => "Fetch both move lists from Dustloop by character name.",
         Side(_) => "Set your side for this replay. Trends uses this choice.",
+        Review(review::Change::Reference(_)) => {
+            "Check Dustloop frame data without leaving this moment."
+        }
         Folder => "Select a numbered REP save to watch its whole folder.",
         TogglePlay => "Play or pause at the current frame. Space also works.",
         Speed => "Switch between normal playback and half speed.",

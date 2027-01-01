@@ -1,5 +1,7 @@
 use super::*;
+mod move_ref;
 mod panel;
+pub(super) use move_ref::MoveRef;
 pub(super) use panel::paint;
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -29,6 +31,8 @@ pub(super) enum Change {
     Pane(Pane),
     Seat(usize),
     Source(usage::Source),
+    Reference(MoveRef),
+    LoadReference,
     Exchange(u32),
     Loop,
     Markers,
@@ -50,6 +54,7 @@ pub(super) struct Session {
     pub capture_locked: bool,
     pub source: &'static str,
     pane: Pane,
+    pinned: Option<MoveRef>,
     seat: usize,
     first: usize,
 }
@@ -110,8 +115,9 @@ pub(super) fn group_label(a: &App, i: usize) -> Option<String> {
     Some(label)
 }
 impl Session {
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, seat: usize) {
         *self = Self {
+            seat,
             back: self.back,
             groups: self.groups,
             expanded: std::mem::take(&mut self.expanded),
@@ -130,6 +136,7 @@ impl Session {
                 || self.expanded.contains(&a.slots[head(&a.slots, i)].id))
     }
     pub fn exchange(&mut self, i: usize, from: Section) {
+        self.pinned = None;
         self.back = Some(from);
         self.anchor = i;
         self.zoom = Zoom::Exchange;
@@ -161,8 +168,15 @@ impl Session {
             self.anchor = i;
         }
     }
+    pub fn choose_player(&mut self, seat: usize) {
+        self.pinned = None;
+        self.seat = seat;
+        self.first = 0;
+    }
     pub fn scroll(&mut self, n: i32) {
-        self.first = self.first.saturating_add_signed(n as isize)
+        if self.pinned.is_none() {
+            self.first = self.first.saturating_add_signed(n as isize)
+        }
     }
     pub fn video_time(&self, t: f64) -> f64 {
         (t + f64::from(self.offset) / 60.).max(0.)
@@ -181,6 +195,9 @@ impl App {
         let r = &mut self.review;
         match change {
             Back => {
+                if self.tab == Section::FrameLog && r.close_reference() {
+                    return Ok(());
+                }
                 let tab = match self.tab {
                     Section::FrameLog => r.back.take().unwrap_or(Section::Replays),
                     Section::Usage | Section::Moves | Section::Feedback => Section::FrameLog,
@@ -243,16 +260,36 @@ impl App {
                 r.zoom = z;
             }
             Pane(p) => {
+                if r.close_reference() && p == r.pane {
+                    return Ok(());
+                }
                 r.pane = p;
                 r.first = 0
             }
-            Seat(i) => {
-                r.seat = i;
-                r.first = 0
-            }
+            Seat(i) => r.choose_player(i),
             Source(s) => {
+                r.pinned = None;
                 self.meter.source = s;
                 r.first = 0
+            }
+            Reference(target) => {
+                let log = self
+                    .linked_log()
+                    .filter(|_| self.tab == Section::FrameLog)
+                    .ok_or("Select a replay with a verified frame log.")?;
+                let pin = target
+                    .resolve(log, &self.meter, &self.review, self.sample)
+                    .ok_or("Select the move again.")?;
+                self.review.pinned = Some(pin);
+            }
+            LoadReference => {
+                let target = r.pinned.ok_or("Select a move first.")?;
+                if self.tab != Section::FrameLog || target.fighter(self).is_none() {
+                    return Err("The capture no longer matches this replay.".into());
+                }
+                self.reference.matchup(hwnd)?;
+                self.status =
+                    "Looking up move lists on Dustloop. Only character names are sent.".into();
             }
             Next(n) => r.scroll(n),
             Exchange(i) => {
@@ -320,8 +357,14 @@ pub(super) fn score_label(cache: &landmarks::Cache, log: &log::Log, seat: usize)
 }
 pub(super) fn highlights(a: &App, c: &mut Canvas, x: i32, w: i32) {
     let Some(log) = a.linked_log() else { return };
-    let side = a.slots[a.selected].review.side;
-    c.label(x, 218, w - 217, "Largest HP losses", -18, TEXT);
+    let slot = &a.slots[a.selected];
+    let side = slot.review.side;
+    let title = if slot.local_side().is_none() {
+        format!("P{} HP losses", side + 1)
+    } else {
+        "Largest HP losses".into()
+    };
+    c.label(x, 218, w - 217, &title, -18, TEXT);
     c.label(
         x + w - 208,
         220,
@@ -442,7 +485,8 @@ mod tests {
         assert_eq!(r.bounds(&log), (200, 399));
         r.offset = -60;
         assert_eq!(r.video_time(0.5), 0.);
-        r.reset();
+        r.reset(1);
+        assert_eq!(r.seat, 1);
         assert_eq!(r.video_time(2.), 2.);
     }
 }

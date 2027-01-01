@@ -2,6 +2,7 @@ use super::{Action, App, draw::*, log, timeline::index};
 
 mod background;
 mod data;
+mod notes;
 mod phase;
 pub(super) use phase::meter;
 #[cfg(test)]
@@ -320,6 +321,8 @@ pub(super) fn chart(a: &App, c: &mut Canvas, log: &log::Log, [x, y, w, h]: Box2)
     let cache = &a.landmarks;
     let left = x;
     let width = w;
+    let has_notes = a.linked_log().is_some() && !a.slots[a.selected].review.notes.is_empty();
+    let h = if has_notes { h - notes::HEIGHT } else { h };
     let area = [x, y, w, h];
     let axis = Axis {
         markers: a.review.markers,
@@ -332,11 +335,14 @@ pub(super) fn chart(a: &App, c: &mut Canvas, log: &log::Log, [x, y, w, h]: Box2)
     let bottom = y + h - 49;
     let top = y + 57;
     let height = bottom - top;
-    overlays(a, c, log, &axis, bottom + 4);
+    loop_markers(a, c, &axis);
     let selected = a.sample.min(last);
     c.fill([axis.x(selected), y + 17, 1, h - 17], TEXT);
     c.hits.push((area, Action::Seek));
     let hovered = axis.pins(c, log, cache);
+    if has_notes {
+        notes::paint(a, c, &axis, y + h, Some(log));
+    }
     let hover = inside(area, c.hover) && a.drag.is_none();
     let i = if hover {
         hovered.map_or_else(
@@ -437,18 +443,18 @@ fn rails(a: &App, c: &mut Canvas, log: &log::Log, axis: &Axis, y: i32) {
     }
 }
 
-fn overlays(a: &App, c: &Canvas, log: &log::Log, axis: &Axis, y: i32) {
-    if let Some(slot) = a.slots.get(a.selected)
-        && a.linked_log().is_some()
-    {
-        for (frame, _) in &slot.review.notes {
-            if let Some(i) = log.clock_sample(&slot.id, *frame, a.sample)
-                && (axis.first..=axis.last).contains(&i)
-            {
-                c.fill([axis.x(i), y - 6, 5, 5], PRIMARY);
-            }
-        }
-    }
+pub(super) fn input_notes(a: &App, c: &mut Canvas, left: i32, width: i32, top: i32) {
+    let axis = Axis {
+        area: [left, top, width, notes::HEIGHT],
+        markers: None,
+        first: 0,
+        last: a.last_frame() as usize,
+        replay: true,
+    };
+    notes::paint(a, c, &axis, top, None);
+}
+
+fn loop_markers(a: &App, c: &Canvas, axis: &Axis) {
     if let Some((start, end)) = a.review.looping {
         for i in [Some(start), end]
             .into_iter()

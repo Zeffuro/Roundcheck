@@ -102,9 +102,22 @@ pub fn folder(root: &Path) -> Outcome<(Vec<Slot>, usize)> {
     Ok((slots, skipped))
 }
 
+pub fn exports() -> Outcome<PathBuf> {
+    Ok(local()?.join("Roundcheck/Exports"))
+}
+
 pub fn export(data: &impl serde::Serialize, kind: &str) -> Outcome<String> {
+    write_export(kind, |file| {
+        serde_json::to_writer(file, data).map_err(|e| e.to_string())
+    })
+}
+
+pub fn write_export(
+    kind: &str,
+    write: impl FnOnce(&mut dyn Write) -> Outcome<()>,
+) -> Outcome<String> {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let dir = local()?.join("Roundcheck/Exports");
+    let dir = exports()?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -112,7 +125,7 @@ pub fn export(data: &impl serde::Serialize, kind: &str) -> Outcome<String> {
         .as_millis();
     let path = dir.join(format!("{kind}-{time}.json"));
     let mut file = std::io::BufWriter::new(File::create_new(&path).map_err(|e| e.to_string())?);
-    serde_json::to_writer(&mut file, data).map_err(|e| e.to_string())?;
+    write(&mut file)?;
     file.flush().map_err(|e| e.to_string())?;
     Ok(format!("Saved {}", path.display()))
 }

@@ -140,7 +140,14 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
     let total = a.last_frame() + 1;
     let logged = a.linked_log().is_some();
     let track = if logged { 295 } else { 262 };
-    let rows = if logged { 322 } else { 293 };
+    let notes = a.log.is_none() && !a.slots[a.selected].review.notes.is_empty();
+    let rows = if logged {
+        322
+    } else if notes {
+        309
+    } else {
+        293
+    };
     let linked = a
         .log
         .as_ref()
@@ -192,7 +199,7 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
                 }
             }
         }
-        let y = rows + if logged { 35 } else { 42 } * i as i32;
+        let y = rows + if logged || notes { 35 } else { 42 } * i as i32;
         c.label(left, y, 28, if i == 0 { "P1" } else { "P2" }, -14, color);
         let idx = runs.partition_point(|r| r.1 <= a.frame);
         if let Some(&(from, to, mask)) = runs.get(idx).filter(|r| r.0 <= a.frame) {
@@ -235,6 +242,8 @@ pub(super) fn paint(a: &App, c: &mut Canvas, x: i32, w: i32, side: usize) {
         .push(([left, 255, width, if logged { 66 } else { 40 }], Seek));
     if a.linked_log().is_some() {
         landmarks::timeline(a, c, [left, 255, width, 40]);
+    } else if notes {
+        landmarks::input_notes(a, c, left, width, track + 28);
     }
     let runs = &a.runs[side];
     if runs.is_empty() {

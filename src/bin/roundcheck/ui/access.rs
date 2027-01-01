@@ -101,7 +101,7 @@ fn describe(
                 let slot = a.slots.get(a.selected)?;
                 (
                     format!("Your side, player {}, {}", i + 1, slot.chars.get(i)?),
-                    i == slot.review.side,
+                    slot.local_side() == Some(i),
                 )
             }
             Action::Review(review::Change::Exchange(i)) | Action::LogJump(i) => {
