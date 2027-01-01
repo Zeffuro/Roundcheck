@@ -210,13 +210,14 @@ pub(super) fn bar(a: &App, c: &mut Canvas, count: usize) {
             .unwrap()
             .1
     };
-    c.dropdown([12, 74, 132, 29], &pair, Action::Menu(Matchup));
-    c.dropdown([150, 74, 100, 29], result, Action::Menu(Result));
-    c.button([256, 74, 36, 29], "⋯", Action::Menu(Library), false);
-    c.dropdown([12, 109, 132, 29], status, Action::Menu(State));
-    c.dropdown([150, 109, 78, 29], &version, Action::Menu(Patch));
+    let split = view::SIDEBAR - 158;
+    c.dropdown([12, 74, split - 18, 29], &pair, Action::Menu(Matchup));
+    c.dropdown([split, 74, 104, 29], result, Action::Menu(Result));
+    c.button([split + 110, 74, 36, 29], "⋯", Action::Menu(Library), false);
+    c.dropdown([12, 109, split - 18, 29], status, Action::Menu(State));
+    c.dropdown([split, 109, 78, 29], &version, Action::Menu(Patch));
     c.center(
-        [230, 109, 67, 29],
+        [split + 80, 109, 67, 29],
         &format!("{count} of {}", a.slots.len()),
         -12,
         DIM,

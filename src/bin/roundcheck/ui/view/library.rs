@@ -2,19 +2,19 @@ use super::*;
 pub(super) fn replays(a: &mut App, c: &mut Canvas) {
     let rows = a.filtered();
     let n = rows.len();
-    c.fill([0, 64, 304, c.h - 100], PANEL);
-    c.fill([303, 64, 1, c.h - 100], LINE);
+    c.fill([0, 64, SIDEBAR, c.h - 100], PANEL);
+    c.fill([SIDEBAR - 1, 64, 1, c.h - 100], LINE);
     filters::bar(a, c, n);
     let pitch = 58;
-    c.quiet([12, 144, 82, 28], "History", Tab(Section::History));
+    c.quiet([12, 144, 104, 28], "History", Tab(Section::History));
     c.segment(
-        [100, 144, 88, 28],
+        [122, 144, 126, 28],
         "Rematches",
         Review(review::Change::Group),
         a.review.groups,
     );
     c.segment(
-        [194, 144, 98, 28],
+        [254, 144, SIDEBAR - 266, 28],
         &format!(
             "Pinned  {}",
             a.slots.iter().filter(|s| s.review.pinned).count()
@@ -29,44 +29,39 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
     for (row, &j) in rows.iter().skip(a.first).take(a.visible).enumerate() {
         let s = &a.slots[j];
         let y = top + row as i32 * pitch;
-        let b = [14, y, 275, pitch - 5];
+        let b = [14, y, SIDEBAR - 29, pitch - 5];
         let active = j == a.selected;
         if active || inside(b, c.hover) {
             c.fill(b, if active { ACTIVE } else { HOVER });
         }
-        if active {
+        if s.review.pinned {
+            c.center([0, y + 15, 17, 22], "★", -13, WARNING);
+        } else if active {
             c.fill([7, y, 3, b[3]], INFO);
         }
-        c.fill([14, y + pitch - 3, 275, 1], LINE);
-        let opponent = 1 - s.review.side;
-        a.portraits.draw(
-            c,
-            &s.chars[opponent],
-            21,
-            y + 7,
-            39,
-            if opponent == 1 { LILAC } else { LIME },
-        );
+        c.fill([14, y + pitch - 3, b[2], 1], LINE);
+        let matchup = s.chars.join(" vs ");
+        for (seat, color) in [LIME, LILAC].into_iter().enumerate() {
+            a.portraits
+                .draw(c, &s.chars[seat], 19 + seat as i32 * 41, y + 7, 39, color);
+        }
+        let text = 109;
         let fact = a.facts.get(&s.id);
         let live = a.auto.has_clip(&s.id);
         let badge = filters::badge(s, fact, false);
         let checks = !a.preview && s.path.is_some() && (inside(b, c.hover) || a.batch.count() > 0);
-        let right = if checks { 254 } else { 282 };
+        let right = SIDEBAR - 46;
         c.label(
-            69,
+            text,
             y + 3,
-            right - 69 - if badge.is_empty() { 0 } else { 48 },
-            &format!(
-                "{}vs {}",
-                if s.review.pinned { "★ " } else { "" },
-                s.chars[opponent],
-            ),
-            -15,
+            right - text - if badge.is_empty() { 0 } else { 42 },
+            &matchup,
+            if matchup.len() > 21 { -13 } else { -15 },
             if active { LIME } else { TEXT },
         );
         if !badge.is_empty() {
             c.center(
-                [right - 48, y + 4, 48, 21],
+                [right - 42, y + 4, 42, 21],
                 &badge,
                 -13,
                 if badge.starts_with('W') { LIME } else { LILAC },
@@ -77,9 +72,9 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
         let group = review::group_label(a, j);
         if group.is_none() {
             c.label(
-                69,
+                text,
                 y + 25,
-                right - 69 - if fact.is_some() || live { 36 } else { 0 },
+                right - text - if fact.is_some() || live { 36 } else { 0 },
                 &format!("{name}    {date}"),
                 13,
                 DIM,
@@ -87,7 +82,7 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
         }
         if group.is_none() && (fact.is_some() || live) {
             c.center(
-                [right - 35, y + 26, 35, 20],
+                [right - 36, y + 26, 30, 20],
                 if live {
                     "Live"
                 } else if fact.is_some_and(|f| f.video) {
@@ -99,24 +94,21 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
                 DIM,
             );
         }
-        c.commands.push((
-            format!("{name}    {}    {badge}", s.chars.join(" vs ")),
-            Select(j),
-            active,
-        ));
+        c.commands
+            .push((format!("{name}    {matchup}    {badge}"), Select(j), active));
         c.hits.push((b, Select(j)));
         if let Some(title) = group {
-            let rect = [66, y + 24, right - 66, 28];
+            let rect = [text - 3, y + 24, right - text + 3, 28];
             let expand = Review(review::Change::Expand(j));
-            c.label(69, y + 26, right - 69, &title, -13, INFO);
+            c.label(text, y + 26, right - text, &title, -13, INFO);
             c.commands
                 .push((format!("Toggle set   {title}"), expand, false));
             c.hits.push((rect, expand));
         }
         if checks {
             let checked = a.batch.checked(s);
-            let area = [254, y + 5, 33, 42];
-            let rect = [260, y + 16, 20, 20];
+            let area = [right, y + 5, 31, 42];
+            let rect = [right + 5, y + 16, 20, 20];
             c.panel(
                 rect,
                 if checked { LIME } else { BG },
@@ -148,7 +140,7 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
         let h = a.visible as i32 * pitch;
         c.fill(
             [
-                296,
+                SIDEBAR - 8,
                 top + h * a.first as i32 / n as i32,
                 3,
                 (h * a.visible as i32 / n as i32).max(6),
@@ -156,7 +148,7 @@ pub(super) fn replays(a: &mut App, c: &mut Canvas) {
             DIM,
         )
     }
-    let x = 330;
+    let x = SIDEBAR + 26;
     let w = c.w - x - 26;
     let Some(s) = a.slots.get(a.selected) else {
         if a.scan.is_some() {

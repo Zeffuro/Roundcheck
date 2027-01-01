@@ -366,7 +366,7 @@ fn dispatch(a: &mut App, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option
                 unsafe { GetClientRect(hwnd, &mut r) };
                 a.reference.pages[usize::from(p.x >= r.right / 2)].scroll(steps * 3);
             } else {
-                a.scroll(steps * 3, p.x < px(308, d));
+                a.scroll(steps * 3, p.x < px(view::SIDEBAR, d));
                 if a.tab == Section::FrameLog {
                     a.positioned = true;
                     if let Some(log) = &a.log {

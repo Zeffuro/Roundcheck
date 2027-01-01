@@ -3,6 +3,8 @@ use super::*;
 use Action::*;
 use library::replays;
 
+pub(super) const SIDEBAR: i32 = 384;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Section {
     Practice,
@@ -270,7 +272,7 @@ pub fn editor(a: &App, hwnd: HWND) {
             if docked {
                 r.right - px(327, d)
             } else {
-                px(356, d)
+                px(SIDEBAR + 52, d)
             },
             if docked {
                 r.bottom - px(78, d)
@@ -280,7 +282,7 @@ pub fn editor(a: &App, hwnd: HWND) {
             if docked {
                 px(186, d)
             } else {
-                (r.right - px(518, d)).max(1)
+                (r.right - px(SIDEBAR + 214, d)).max(1)
             },
             px(24, d),
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
