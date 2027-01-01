@@ -434,7 +434,17 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
         } else {
             c.label(x, y + 27, 320, &hp, 14, TEXT);
         }
-        if (verified || !detail.has_reference)
+        let timing = s.observed.as_ref().and_then(|o| o.timing).map(|p| p[seat]);
+        if let Some(t) = timing {
+            c.label(
+                x,
+                y + 70,
+                320,
+                &format!("{}    Action time {}f", s.action[seat], t.action_time),
+                -13,
+                color,
+            );
+        } else if (verified || !detail.has_reference)
             && let Some((phase, tint)) = detail.status(s.frame)
         {
             c.label(
@@ -448,27 +458,46 @@ fn frame(a: &App, c: &mut Canvas, x: i32, bottom: i32) {
         } else {
             c.label(x, y + 70, 320, &s.action[seat], 13, DIM);
         }
-        if let Some(context) = &detail.context {
-            c.label(x, y + 91, 320, context, 14, TEXT);
-        } else if verified
-            && detail.has_reference
-            && let Some(d) = a
-                .reference
-                .rows(seat)
-                .and_then(|rows| brief::frame_data(rows, &detail.label))
-        {
-            let d = d
-                .replace("Startup", "Ref. start")
-                .replace("Recovery", "Rec.")
-                .replace("On block", "Block");
-            c.label(x, y + 91, 320, &d, 13, WARNING);
-        } else {
-            c.label(x, y + 91, 320, "Timing unknown", 13, DIM);
-        }
-        if pitch >= 135 {
+        if let Some(t) = timing {
+            let line = format!(
+                "Hitstop {}    Blockstun {}    Normals {}",
+                t.hitstop,
+                t.blockstun,
+                if t.normals() { "on" } else { "off" }
+            );
             c.label(
                 x,
-                y + 113,
+                y + 91,
+                320,
+                &line,
+                14,
+                if t.hitstop > 0 { WARNING } else { INFO },
+            );
+        }
+        let offset = if timing.is_some() { 113 } else { 91 };
+        if pitch >= offset + 20 {
+            if let Some(context) = &detail.context {
+                c.label(x, y + offset, 320, context, 14, TEXT);
+            } else if verified
+                && detail.has_reference
+                && let Some(d) = a
+                    .reference
+                    .rows(seat)
+                    .and_then(|rows| brief::frame_data(rows, &detail.label))
+            {
+                let d = d
+                    .replace("Startup", "Ref. start")
+                    .replace("Recovery", "Rec.")
+                    .replace("On block", "Block");
+                c.label(x, y + offset, 320, &d, 13, WARNING);
+            } else if timing.is_none() {
+                c.label(x, y + offset, 320, "Timing unknown", 13, DIM);
+            }
+        }
+        if pitch >= offset + 44 {
+            c.label(
+                x,
+                y + offset + 22,
                 320,
                 &format!("Last move    {}", a.landmarks.last_move(seat, a.sample)),
                 13,

@@ -1,4 +1,17 @@
 use super::{Log, review};
+mod timing;
+
+pub(crate) fn movement(name: &str) -> bool {
+    matches!(
+        name,
+        "CmnActStand"
+            | "CmnActCrouch"
+            | "CmnActBWalk"
+            | "CmnActFWalk"
+            | "CmnActStand2Crouch"
+            | "CmnActCrouch2Stand"
+    )
+}
 
 pub(crate) fn holding(name: &str) -> bool {
     matches!(
@@ -23,6 +36,7 @@ pub(crate) struct Exit {
     pub next: [Option<usize>; 2],
     pub loss: Option<(usize, [u16; 2])>,
     pub through: u32,
+    pub normal_frames: Option<[u32; 2]>,
 }
 
 #[derive(Default)]
@@ -56,6 +70,14 @@ pub(crate) fn analyze(log: &Log, health: &[super::health::Health; 2]) -> [Histor
     }
 
     let samples = &log.samples;
+    if samples
+        .first()
+        .and_then(|s| s.observed.as_ref()?.timing)
+        .is_some()
+    {
+        let (points, clean) = timing::aligned(log, &mut drops);
+        return [0, 1].map(|seat| history(log, seat, &drops, &clean, &points));
+    }
     // A frozen game frame may have multiple readings. Do not select one of two conflicting states.
     let mut clean = Vec::with_capacity(samples.len());
     for group in samples.chunk_by(|a, b| a.round == b.round && a.frame == b.frame) {
@@ -81,22 +103,30 @@ pub(crate) fn analyze(log: &Log, health: &[super::health::Health; 2]) -> [Histor
         }
         clean.resize(start + group.len(), ok);
     }
-    [0, 1].map(|seat| history(log, seat, &drops, &clean))
+    let points: Vec<_> = (0..samples.len()).collect();
+    [0, 1].map(|seat| history(log, seat, &drops, &clean, &points))
 }
 
-fn history(log: &Log, seat: usize, drops: &[[u16; 2]], clean: &[bool]) -> History {
+fn history(
+    log: &Log,
+    seat: usize,
+    drops: &[[u16; 2]],
+    clean: &[bool],
+    points: &[usize],
+) -> History {
     let mut result = History::default();
     let samples = &log.samples;
-    for (i, pair) in samples.windows(2).enumerate() {
-        let base = &pair[0];
-        if !holding(&base.action[seat]) || holding(&pair[1].action[seat]) {
+    for (index, pair) in points.windows(2).enumerate() {
+        let (i, next) = (pair[0], pair[1]);
+        let base = &samples[i];
+        if !holding(&base.action[seat]) || holding(&samples[next].action[seat]) {
             continue;
         }
         if !clean[i]
-            || !clean[i + 1]
+            || !clean[next]
             || !usable(log, i, i)
-            || !usable(log, i, i + 1)
-            || base.frame == pair[1].frame
+            || !usable(log, i, next)
+            || base.frame == samples[next].frame
         {
             result.skipped += 1;
             continue;
@@ -106,6 +136,7 @@ fn history(log: &Log, seat: usize, drops: &[[u16; 2]], clean: &[bool]) -> Histor
             next: [None; 2],
             loss: None,
             through: 0,
+            normal_frames: None,
         };
         // Health can fall on the last guard frame, before the reaction appears.
         let start =
@@ -113,10 +144,11 @@ fn history(log: &Log, seat: usize, drops: &[[u16; 2]], clean: &[bool]) -> Histor
         exit.loss = (start..=i)
             .find(|&j| drops[j] != [0, 0])
             .map(|j| (j, drops[j]));
-        for j in i + 1..samples.len() {
+        for window in points[index..].windows(2) {
+            let j = window[1];
             let s = &samples[j];
             if !clean[j]
-                || !usable(log, j - 1, j)
+                || !usable(log, window[0], j)
                 || s.frame - base.frame > 15
                 || holding(&s.action[seat])
             {
@@ -139,6 +171,7 @@ fn history(log: &Log, seat: usize, drops: &[[u16; 2]], clean: &[bool]) -> Histor
                 break;
             }
         }
+        exit.normal_frames = timing::normals(log, &exit, seat, points, index, clean);
         result.exits.push(exit);
     }
     result
@@ -171,7 +204,8 @@ mod tests {
                 last: 1,
                 next: [Some(3), Some(4)],
                 loss: Some((4, [10, 14])),
-                through: 3
+                through: 3,
+                normal_frames: None,
             }]
         );
         assert!(history(&log, 1).exits.is_empty());

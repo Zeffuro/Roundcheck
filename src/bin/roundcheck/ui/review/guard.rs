@@ -58,7 +58,7 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
         x,
         231,
         320,
-        "Contact and actual advantage are unknown.",
+        "Normals shows who regained attacks first.",
         14,
         DIM,
     );
@@ -74,7 +74,12 @@ pub(super) fn paint(a: &mut App, c: &mut Canvas, x: i32, bottom: i32) {
             c.fill(hit, if active { ACTIVE } else { HOVER });
         }
         let title = format!("R{}  f{}", s.round, s.frame);
-        let hp = outcome(log, exit);
+        let hp = match exit.normal_frames {
+            Some(frames) if exit.loss.is_none() => {
+                format!("Normals    {}", advantage::normal_lead(frames))
+            }
+            _ => outcome(log, exit),
+        };
         c.label(x + 3, y + 1, 119, &title, -14, TEXT);
         c.label(
             x + 127,
@@ -177,6 +182,23 @@ pub(in crate::ui) fn summary(app: &brief::Match, log: &log::Log, seat: usize, ou
         history.exits.len(),
         history.skipped
     );
+    for exit in history
+        .exits
+        .iter()
+        .filter(|e| e.normal_frames.is_some())
+        .take(3)
+    {
+        let s = &log.samples[exit.last];
+        if let Some([a, b]) = exit.normal_frames {
+            let _ = writeln!(
+                out,
+                "  R{} f{}    Normal attacks enabled P1 f{a}, P2 f{b} ({}). Cancels and other actions may differ.",
+                s.round,
+                s.frame,
+                advantage::normal_lead([a, b])
+            );
+        }
+    }
     for (s, r) in history
         .exits
         .iter()

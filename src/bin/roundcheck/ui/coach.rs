@@ -36,6 +36,8 @@ struct Observations<'a> {
     recognized_moves: &'a [log::usage::Meter; 2],
     guard_exchanges: Vec<Value>,
     variant_evidence: &'a [Vec<log::moves::evidence::Trace>; 2],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timing: Option<Timing<'a>>,
     samples: Samples<'a>,
 }
 
@@ -152,6 +154,25 @@ fn notes_are_scoped_to_shared_half_open_input_ranges() {
         json!([{"inputFrame":4,"note":"inside"}])
     );
 }
+struct Timing<'a>(&'a [log::Sample]);
+
+impl<'a> Timing<'a> {
+    fn new(samples: &'a [log::Sample]) -> Option<Self> {
+        samples.first()?.observed.as_ref()?.timing?;
+        Some(Self(samples))
+    }
+}
+
+impl Serialize for Timing<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(
+            self.0
+                .iter()
+                .map(|s| s.observed.as_ref().and_then(|o| o.timing)),
+        )
+    }
+}
+
 struct Samples<'a>(&'a [log::Sample]);
 
 impl Serialize for Samples<'_> {
@@ -201,6 +222,7 @@ fn report<'a>(selected: &brief::Match<'a>) -> Report<'a> {
                 "position": "Raw character origins, x horizontal and y vertical. Facing 0 right, 1 left. Positions do not measure hitboxes or reach.",
                 "variantEvidence": "P1 then P2. Evidence for selected move families. Inputs use facing-relative numpad notation with repeats collapsed. An observed pattern is a separate input clue in an unresolved sequence. Neither inputs nor a previous state confirm which variant executed. Never count these twice.",
                 "guardExchanges": "Opposing state at guard-loop exit. Players are 1-based. Listed attacker advantage is the Dustloop on-block reference for the opponent, never measured. Patch, contact and cancels are unknown. Movement frames give P1 then P2 first observed grounded walk or idle transitions. They cannot establish control or a punish.",
+                "timing": "Optional array aligned to samples, P1 then P2. action_time, hitstop and blockstun are engine counters. hitstun_raw can persist outside hitstun. Bit 4096 of enable_flags permits normal attacks. normalAttackFrames in guardExchanges lists P1 and P2 game frames with that bit enabled after lockout. Cancels, range and other actions may differ.",
                 "resources": "Raw tension and burst readings, without percentage conversion.",
                 "coverage": "Clock comparison counts per seat from verification. Missing means unseen, conflicts means multiple masks at one clock, different means consistent disagreement with the save. Null comparison means unknown. Polling can miss transitions even with every clock present.",
                 "observedInputFrames": "Distinct in-range input frames seen per seat. conflictingInputFrames0 lists zero-based frames with inconsistent masks. Avoid drawing conclusions from these frames."
@@ -208,6 +230,7 @@ fn report<'a>(selected: &brief::Match<'a>) -> Report<'a> {
             recognized_moves: &selected.meter.data.moves,
             guard_exchanges: review::advantage::report(selected,log),
             variant_evidence:&selected.meter.variants,
+            timing: Timing::new(&log.samples),
             samples: Samples(&log.samples),
         }
     });
@@ -335,7 +358,7 @@ fn slices(selected: &brief::Match, full: Report) -> Outcome<Value> {
             })
             .collect();
         windows.push(json!({"event":reason,"round":log::review::round(log,i),"eventFrame":log.samples[i].frame,
-            "eventSampleIndex":i,"firstSampleIndex":indices.start,"firstFrame":samples[0].frame,"lastFrame":samples.last().unwrap().frame,"includesEventEnd":samples.last().unwrap().frame>=last,"samples":Samples(samples),"inputRuns":input_runs}));
+            "eventSampleIndex":i,"firstSampleIndex":indices.start,"firstFrame":samples[0].frame,"lastFrame":samples.last().unwrap().frame,"includesEventEnd":samples.last().unwrap().frame>=last,"samples":Samples(samples),"timing":Timing::new(samples),"inputRuns":input_runs}));
         covered[indices].fill(true);
         if windows.len() == 6 {
             break;
@@ -449,6 +472,28 @@ mod tests {
         assert!(obs["guardExchanges"][0]["reference"]["listedAttackerAdvantage"].is_null());
         assert_eq!(obs["variantEvidence"][0][0]["sampleIndex"], 3);
         assert_eq!(obs["variantEvidence"][0][0]["unresolved"], true);
+    }
+
+    #[test]
+    fn timing_stays_aligned_without_changing_legacy_sample_columns() {
+        let mut log = observed();
+        let old = export(Some(&log));
+        assert!(old["observations"].get("timing").is_none());
+        let csv = format!(
+            "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p1_y,p1_face,p2_rec,p2_action_id,p2_x,p2_y,p2_face,p1_tension_raw,p1_burst_raw,p2_tension_raw,p2_burst_raw,p1_hp,p2_hp,p1_bbs,p2_bbs{}\n1,7,7,7,0,0,1,0,0,0,1,2,0,1,0,0,0,0,420,420,,,1,7,0,4,0,9,0,4096,0,0",
+            roundcheck::strive::TIMING_COLUMNS
+        );
+        let timed = log::parse(csv.as_bytes(), true).unwrap();
+        for s in &mut log.samples {
+            s.observed.as_mut().unwrap().timing =
+                timed.samples[0].observed.as_ref().unwrap().timing;
+        }
+        let new = export(Some(&log));
+        let obs = &new["observations"];
+        assert_eq!(obs["samples"], old["observations"]["samples"]);
+        assert_eq!(obs["timing"].as_array().unwrap().len(), log.samples.len());
+        assert_eq!(obs["timing"][1][0]["hitstop"], 7);
+        assert_eq!(obs["timing"][1][1]["enable_flags"], 4096);
     }
 
     #[test]

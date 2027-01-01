@@ -1,6 +1,6 @@
 use super::{Game, Result, progress, queue};
 pub(super) mod overlay;
-use roundcheck::strive::{battle, player};
+use roundcheck::strive::{TIMING_COLUMNS, battle, player};
 use serde_json::json;
 use std::{
     fs,
@@ -39,6 +39,11 @@ struct Player {
     tension: u32,
     burst: u32,
     hp: u32,
+    action_time: i32,
+    hitstop: i32,
+    enable_flags: u32,
+    blockstun: i32,
+    hitstun: i32,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -68,6 +73,13 @@ impl Step {
                 csv,
                 ",{}",
                 std::str::from_utf8(&p.bbs).unwrap().trim_end_matches('\0')
+            )?;
+        }
+        for p in &self.players {
+            write!(
+                csv,
+                ",{},{},{},{},{}",
+                p.action_time, p.hitstop, p.enable_flags, p.blockstun, p.hitstun
             )?;
         }
         writeln!(csv)
@@ -108,6 +120,11 @@ impl Game {
         Ok(Some(Player {
             mask,
             hp,
+            action_time: self.counter(entity + player::ACTION_TIME)? as i32,
+            hitstop: self.counter(entity + player::HITSTOP)? as i32,
+            enable_flags: self.counter(entity + player::ENABLE_FLAGS)?,
+            blockstun: self.counter(entity + player::BLOCKSTUN)? as i32,
+            hitstun: self.counter(entity + player::HITSTUN)? as i32,
             action,
             bbs: self.script_state(entity).unwrap_or_default(),
             tension: self.counter(engine + battle::TENSION + index * battle::SEAT)?,
@@ -167,7 +184,7 @@ impl Diagnostic {
         mut poll: impl FnMut() -> Result<Option<Step>>,
         mut report: impl FnMut([u32; 2]),
     ) -> Result<()> {
-        writeln!(csv, "{CSV_HEADER}")?;
+        writeln!(csv, "{CSV_HEADER}{TIMING_COLUMNS}")?;
         if !total.iter().all(|n| (1..=LIMIT).contains(n)) {
             return Err("Replay length out of range".into());
         }
@@ -328,7 +345,7 @@ impl Log {
         let dest = root.join("observations").join(queue::id());
         fs::create_dir_all(&dest)?;
         let mut csv = Vec::new();
-        writeln!(csv, "{CSV_HEADER}")?;
+        writeln!(csv, "{CSV_HEADER}{TIMING_COLUMNS}")?;
         for step in &self.steps {
             step.write_csv(&mut csv)?;
         }
@@ -546,6 +563,11 @@ mod tests {
             tension: 0,
             burst: 0,
             hp: 420,
+            action_time: 0,
+            hitstop: 0,
+            enable_flags: 0,
+            blockstun: 0,
+            hitstun: 0,
         };
         Step {
             round: 1,
@@ -630,7 +652,7 @@ mod tests {
         assert_eq!(csv.lines().count(), 5);
         assert_eq!(
             csv.lines().nth(3),
-            Some("1,1,2,1,2,9,0,0,1,2,9,-5,0,1,0,0,0,0,420,420,,")
+            Some("1,1,2,1,2,9,0,0,1,2,9,-5,0,1,0,0,0,0,420,420,,,0,0,0,0,0,0,0,0,0,0")
         );
     }
 
@@ -642,9 +664,11 @@ mod tests {
         bytes[13] = 255;
         let mut sample = step(1);
         sample.players[1].bbs = state_name(&bytes).unwrap();
+        sample.players[0].hitstop = 7;
+        sample.players[1].enable_flags = player::NORMAL_ATTACK;
         let mut csv = Vec::new();
         sample.write_csv(&mut csv).unwrap();
-        assert!(csv.ends_with(b",,Diaekura\n"));
+        assert!(csv.ends_with(b",,Diaekura,0,7,0,0,0,0,0,4096,0,0\n"));
         bytes[0] = 1;
         assert!(state_name(&bytes).is_none());
         bytes[0] = 0;

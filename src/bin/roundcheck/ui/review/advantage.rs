@@ -50,15 +50,8 @@ fn movement(log: &log::Log, exit: &Exit) -> Option<[u32; 2]> {
     }
     for (p, i) in [a, b].into_iter().enumerate() {
         let s = &log.samples[i];
-        if !matches!(
-            s.action[p].as_str(),
-            "CmnActBWalk"
-                | "CmnActFWalk"
-                | "CmnActStand"
-                | "CmnActCrouch"
-                | "CmnActStand2Crouch"
-                | "CmnActCrouch2Stand"
-        ) || s.observed.as_ref()?.y[p] != 0
+        if !log::guard::movement(&s.action[p])
+            || s.observed.as_ref()?.y[p] != 0
             || !log::usage::consistent_action(&log.samples, p, i)
         {
             return None;
@@ -153,6 +146,14 @@ fn candidates(rows: &[Move], disadvantage: i32) -> Vec<(i32, &str)> {
     replies
 }
 
+pub(super) fn normal_lead([a, b]: [u32; 2]) -> String {
+    if a == b {
+        "Even".into()
+    } else {
+        format!("P{} +{}f", if a < b { 1 } else { 2 }, a.abs_diff(b))
+    }
+}
+
 pub(super) fn detail(a: &App, log: &log::Log, pin: MoveRef, c: &mut Canvas, x: i32) -> bool {
     let atk = pin.seat;
     let def = 1 - atk;
@@ -209,25 +210,49 @@ pub(super) fn detail(a: &App, log: &log::Log, pin: MoveRef, c: &mut Canvas, x: i
         DIM,
     );
     c.fill([x, 292, 320, 1], LINE);
-    c.label(
-        x,
-        298,
-        320,
-        "Recorded return to movement or idle",
-        -15,
-        TEXT,
-    );
-    c.label(x, 320, 320, &row.comparison(), 15, INFO);
-    c.label(
-        x,
-        343,
-        320,
-        "The first actionable frame is unknown.",
-        14,
-        DIM,
-    );
+    if let Some([one, two]) = exit.normal_frames {
+        c.label(
+            x,
+            298,
+            320,
+            &format!("Normal attacks    {}", normal_lead([one, two])),
+            -15,
+            TEXT,
+        );
+        c.label(
+            x,
+            320,
+            320,
+            &format!("P1 enabled f{one}    P2 enabled f{two}"),
+            15,
+            INFO,
+        );
+        c.label(
+            x,
+            343,
+            320,
+            "Other actions and cancels can differ.",
+            14,
+            DIM,
+        );
+    } else {
+        c.label(
+            x,
+            298,
+            320,
+            "Recorded return to movement or idle",
+            -15,
+            TEXT,
+        );
+        c.label(x, 320, 320, &row.comparison(), 15, INFO);
+        c.label(x, 343, 320, "Normal attack timing unavailable.", 14, DIM);
+    }
     c.fill([x, 368, 320, 1], LINE);
     let reply_book = a.reference.book(def);
+    let margin = exit
+        .normal_frames
+        .map(|f| f[def] as i32 - f[atk] as i32)
+        .or(row.listed_attacker_advantage);
     if (book.is_none() || reply_book.is_none())
         && let Some(label) = a.reference.lookup_label()
     {
@@ -258,7 +283,7 @@ pub(super) fn detail(a: &App, log: &log::Log, pin: MoveRef, c: &mut Canvas, x: i
             14,
             DIM,
         );
-    } else if let Some(n) = row.listed_attacker_advantage.filter(|&n| n < 0)
+    } else if let Some(n) = margin.filter(|&n| n < 0)
         && let Some(replies) = reply_book
         && !replies.expired
         && row.stale == Some(false)
@@ -319,10 +344,11 @@ pub(in crate::ui) fn report(app: &brief::Match, log: &log::Log) -> Vec<serde_jso
     for def in 0..2 {
         let seat = 1 - def;
         for exit in &app.meter.guards[def].exits {
-            if let Some(row) = read(log, exit, seat, app.slot, app.reference) {
+            let row = read(log, exit, seat, app.slot, app.reference);
+            if row.is_some() || exit.normal_frames.is_some() {
                 let s = &log.samples[exit.last];
                 out.push(serde_json::json!({"round":s.round,"lastGuardFrame":s.frame,
-                    "sampleIndex":exit.last,"guardingPlayer":def+1,"opponent":seat+1,"reference":row}));
+                    "sampleIndex":exit.last,"guardingPlayer":def+1,"opponent":seat+1,"normalAttackFrames":exit.normal_frames,"reference":row}));
             }
         }
     }
@@ -398,6 +424,7 @@ mod tests {
             last: 0,
             next: [Some(1), Some(2)],
             through: 2,
+            normal_frames: None,
             loss: None,
         };
         assert_eq!(movement(&log, &exit), Some([6, 7]));

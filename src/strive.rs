@@ -33,7 +33,18 @@ pub mod battle {
     pub const ROUND: usize = 0x118;
 }
 
+pub const TIMING_COLUMNS: &str = concat!(
+    ",p1_action_time,p1_hitstop,p1_enable_flags,p1_blockstun,p1_hitstun",
+    ",p2_action_time,p2_hitstop,p2_enable_flags,p2_blockstun,p2_hitstun",
+);
+
 pub mod player {
+    pub const NORMAL_ATTACK: u32 = 0x1000;
+    pub const ACTION_TIME: usize = 0x1cc;
+    pub const HITSTOP: usize = 0x288;
+    pub const ENABLE_FLAGS: usize = 0x6370;
+    pub const BLOCKSTUN: usize = 0x6390;
+    pub const HITSTUN: usize = 0x9b58;
     pub const POSITION: usize = 0x3ac;
     pub const ACTION: usize = 0xc55c;
     pub const SCRIPT: usize = 0x1340;

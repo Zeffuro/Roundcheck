@@ -7,6 +7,7 @@ fn sample(frame: u32, round: u32, hp: [u16; 2]) -> Sample {
         round,
         hp: Some(hp),
         observed: Some(State {
+            timing: None,
             clocks: [frame; 2],
             action_ids: [None; 2],
             x: [0; 2],

@@ -1,9 +1,39 @@
 use super::{Log, MAX_SAMPLES, Sample, Serialize};
 
+use roundcheck::strive::{TIMING_COLUMNS, player};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Timing {
+    pub action_time: u32,
+    pub hitstop: u32,
+    pub enable_flags: u32,
+    pub blockstun: u32,
+    pub hitstun_raw: i32,
+}
+
+impl Timing {
+    pub fn normals(self) -> bool {
+        self.enable_flags & player::NORMAL_ATTACK != 0
+    }
+
+    fn read<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
+        let t = Self {
+            action_time: fields.next()?.parse().ok()?,
+            hitstop: fields.next()?.parse().ok()?,
+            enable_flags: fields.next()?.parse().ok()?,
+            blockstun: fields.next()?.parse().ok()?,
+            hitstun_raw: fields.next()?.parse().ok()?,
+        };
+        (t.action_time <= 100_000 && t.hitstop <= 1000 && t.blockstun <= 1000).then_some(t)
+    }
+}
+
 const HEADER: &str = "round,game_frame,p1_clock,p2_clock,p1_rec,p1_action_id,p1_x,p1_y,p1_face,p2_rec,p2_action_id,p2_x,p2_y,p2_face,p1_tension_raw,p1_burst_raw,p2_tension_raw,p2_burst_raw";
 
 #[derive(Debug, Serialize)]
 pub struct State {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<[Timing; 2]>,
     pub action_ids: [Option<u32>; 2],
     pub clocks: [u32; 2],
     pub x: [i32; 2],
@@ -91,7 +121,7 @@ impl Log {
     }
 }
 
-fn sample(line: &str, health: bool, named: bool) -> Option<Sample> {
+fn sample(line: &str, health: bool, named: bool, timed: bool) -> Option<Sample> {
     let mut fields = line.split(',');
     let mut values = [0i64; 18];
     for cell in &mut values {
@@ -115,6 +145,11 @@ fn sample(line: &str, health: bool, named: bool) -> Option<Sample> {
         [fields.next()?, fields.next()?]
     } else {
         ["", ""]
+    };
+    let timing = if timed {
+        Some([Timing::read(&mut fields)?, Timing::read(&mut fields)?])
+    } else {
+        None
     };
     if fields.next().is_some()
         || names.iter().any(|name| {
@@ -153,6 +188,7 @@ fn sample(line: &str, health: bool, named: bool) -> Option<Sample> {
             Some(values[9].try_into().ok()?),
         ],
         observed: Some(State {
+            timing,
             action_ids,
             clocks,
             facing,
@@ -166,9 +202,12 @@ fn sample(line: &str, health: bool, named: bool) -> Option<Sample> {
 
 pub(super) fn parse(text: &str) -> Result<Log, String> {
     let mut lines = text.lines();
-    let (health, named) = match lines.next().and_then(|line| line.strip_prefix(HEADER)) {
-        Some("") => (false, false),
-        Some(",p1_hp,p2_hp") => (true, false),
+    let header = lines.next().unwrap_or_default();
+    let timed = header.ends_with(TIMING_COLUMNS);
+    let base = header.strip_suffix(TIMING_COLUMNS).unwrap_or(header);
+    let (health, named) = match base.strip_prefix(HEADER) {
+        Some("") if !timed => (false, false),
+        Some(",p1_hp,p2_hp") if !timed => (true, false),
         Some(",p1_hp,p2_hp,p1_bbs,p2_bbs") => (true, true),
         _ => return Err("Unsupported Roundcheck observation header.".into()),
     };
@@ -185,7 +224,7 @@ pub(super) fn parse(text: &str) -> Result<Log, String> {
         if i >= MAX_SAMPLES {
             return Err("Too many observed samples.".into());
         }
-        let next = sample(line, health, named)
+        let next = sample(line, health, named, timed)
             .ok_or_else(|| format!("Invalid observation at line {}.", i + 2))?;
         if let Some(last) = log.samples.last() {
             if (next.round, next.frame) < (last.round, last.frame)
@@ -248,6 +287,27 @@ mod tests {
             assert!(parse(&format!("{header}\n{row}{extra}")).is_err());
         }
     }
+    #[test]
+    fn timing_requires_the_full_extension_and_preserves_raw_counters() {
+        let header = format!("{HEADER},p1_hp,p2_hp,p1_bbs,p2_bbs");
+        let row = "1,8,8,8,16,107,-400,0,1,0,9,22,10,0,100,200,300,400,54,10,,NmlAtk5CNear";
+        let old = parse(&format!("{header}\n{row}")).unwrap();
+        assert!(old.samples[0].observed.as_ref().unwrap().timing.is_none());
+        let parse_extra = |extra: &str| parse(&format!("{header}{TIMING_COLUMNS}\n{row},{extra}"));
+        let new = parse_extra("1,8,3271622656,14,10001,15,0,4096,0,0").unwrap();
+        let [a, b] = new.samples[0].observed.as_ref().unwrap().timing.unwrap();
+        assert_eq!((a.hitstop, a.blockstun, a.hitstun_raw), (8, 14, 10001));
+        assert!(!a.normals() && b.normals());
+        assert_eq!(b.action_time, 15);
+        for bad in [
+            "1,8,0,14,10",
+            "1,-1,0,14,10,15,0,0,0,0",
+            "1,0,0,14,10,15,0,0,0,0,1",
+        ] {
+            assert!(parse_extra(bad).is_err());
+        }
+    }
+
     #[test]
     fn preserves_distinct_snapshots_and_unknown_health() {
         let row = "1,8,9,9,16,107,-400,0,1,0,4294967295,22,10,0,100,200,300,400";

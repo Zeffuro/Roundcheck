@@ -372,7 +372,7 @@ pub(super) fn help(action: Action) -> Option<&'static str> {
         }
         Review(review::Change::Loop) => "Set start and end at two different video positions.",
         Review(review::Change::Pane(review::Pane::Guard)) => {
-            "Jump to a guard exit. Data shows listed advantage and recorded movement."
+            "Compare normal attack timing after a block. Data also shows the listed advantage."
         }
         Review(review::Change::Pane(review::Pane::Frame)) => {
             "Reference timings may differ from this replay patch."
