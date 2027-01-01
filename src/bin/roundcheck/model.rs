@@ -12,10 +12,34 @@ pub struct Review {
     #[serde(default)]
     pub profiles: [Option<String>; 2],
     pub side: usize,
+    #[serde(default = "legacy_manual")]
+    pub manual_side: bool,
     pub result: usize,
     #[serde(default)]
     pub hide_result: bool,
     pub notes: Vec<(u32, String)>,
+}
+
+// Older reviews did not distinguish a chosen side from the default.
+fn legacy_manual() -> bool {
+    true
+}
+
+impl Review {
+    pub fn select_side(&mut self, side: usize) {
+        if self.side != side && matches!(self.result, 1 | 2) {
+            self.result = 3 - self.result;
+        }
+        self.side = side;
+    }
+
+    pub fn apply_detection(&mut self, detected: Option<usize>) {
+        if !self.manual_side
+            && let Some(side) = detected
+        {
+            self.select_side(side);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -31,6 +55,8 @@ pub struct Slot {
     pub frames: u32,
     pub seat_frames: [u32; 2],
     pub review: Review,
+    pub detected_side: Option<usize>,
+    pub rival: Option<u64>,
 }
 
 pub type Runs = Vec<(u32, u32, u16)>;
@@ -91,6 +117,11 @@ impl Slot {
         } else {
             None
         };
+        let detected_side = v["localSide"]
+            .as_u64()
+            .filter(|s| *s < 2)
+            .map(|s| s as usize);
+        review.apply_detection(detected_side);
         let chars = ["p1Character", "p2Character"].map(|k| {
             let n = r[k].as_u64();
             n.and_then(|id| usize::try_from(id).ok())
@@ -110,6 +141,8 @@ impl Slot {
             frames: r["frames"].as_u64().unwrap_or_default() as u32,
             seat_frames: [r["frames"].as_u64().unwrap_or_default() as u32, 0],
             review,
+            detected_side,
+            rival: v["rival"].as_u64(),
         })
     }
 
@@ -225,6 +258,30 @@ pub fn preview() -> Outcome<Vec<Slot>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_side_is_a_default_and_never_replaces_a_saved_choice() {
+        let mut slot =
+            Slot::from_entry(&json!({"id":"example","localSide":1,"rival":123}), None).unwrap();
+        assert_eq!(slot.review.side, 1);
+        assert_eq!(slot.export()["side"], 2);
+        assert!(slot.export().get("localSide").is_none());
+        assert_eq!(slot.rival, Some(123));
+        assert!(slot.export().get("rival").is_none());
+        slot.update(|r| {
+            r.select_side(0);
+            r.manual_side = true;
+        })
+        .unwrap();
+        let mut saved: Review = serde_json::from_value(json!(slot.review)).unwrap();
+        saved.apply_detection(Some(1));
+        assert_eq!(saved.side, 0);
+        let mut legacy: Review =
+            serde_json::from_value(json!({"side":0,"result":1,"notes":[]})).unwrap();
+        legacy.apply_detection(Some(1));
+        assert_eq!(legacy.side, 0);
+        assert_eq!(legacy.result, 1);
+    }
 
     #[test]
     fn saved_review_survives_reload_and_slot_replacement() {

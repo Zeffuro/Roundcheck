@@ -56,6 +56,23 @@ fn round_counter_changes_on_ko_before_refill() {
 }
 
 #[test]
+fn newly_identified_supers_create_one_pin_for_the_right_character() {
+    for (fighter, state) in [
+        (6, "SugoiNaNaNaNanigaDerukana"),
+        (20, "KillMachine_Land"),
+        (20, "LoopTheLoop"),
+        (26, "ABA_ULT2"),
+    ] {
+        let mut log = observed(6);
+        log.characters = Some([fighter, 1]);
+        for s in &mut log.samples[1..4] {
+            s.action = [state.into(), state.into()];
+        }
+        assert_eq!(events(&Cache::new(&log)), [(1, 0, Kind::Super)]);
+    }
+}
+
+#[test]
 fn exact_states_only_and_one_wall_event_across_phases() {
     let mut log = observed(17);
     for s in &mut log.samples[1..3] {

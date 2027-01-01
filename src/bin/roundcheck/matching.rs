@@ -32,6 +32,30 @@ pub struct Choice {
     pub name: String,
 }
 
+pub fn choices(rows: &[Move], indices: Vec<usize>) -> Vec<Choice> {
+    let mut choices = Vec::new();
+    for i in indices {
+        let choice = Choice {
+            command: rows[i].input.clone(),
+            name: rows[i].name.clone(),
+        };
+        if !choices.contains(&choice) {
+            choices.push(choice);
+        }
+    }
+    choices
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.command)?;
+        if !self.name.is_empty() && self.name != self.command {
+            write!(f, "  {}", self.name)?;
+        }
+        Ok(())
+    }
+}
+
 pub fn usage(runs: &Runs, book: Option<&[Move]>, facing: impl Fn(u32) -> Option<u8>) -> Usage {
     let rows = book.unwrap_or_default();
     let mut groups = BTreeMap::<Vec<usize>, Vec<u32>>::new();
@@ -84,17 +108,7 @@ pub fn usage(runs: &Runs, book: Option<&[Move]>, facing: impl Fn(u32) -> Option<
     };
     let mut ranked = Vec::with_capacity(groups.len() + raw.len());
     for (indices, frames) in groups {
-        let mut choices = Vec::new();
-        for i in indices {
-            let choice = Choice {
-                command: rows[i].input.clone(),
-                name: rows[i].name.clone(),
-            };
-            if !choices.contains(&choice) {
-                choices.push(choice);
-            }
-        }
-        ranked.push(row(choices, None, frames));
+        ranked.push(row(choices(rows, indices), None, frames));
     }
     for (mask, frames) in raw {
         let buttons = ["P", "K", "S", "H", "D"]
@@ -296,6 +310,20 @@ mod tests {
         assert_eq!(raw.rows[0].count, 2);
         assert_eq!(raw.rows.iter().map(|r| r.percent).sum::<f64>(), 100.0);
         assert!(usage(&vec![(0, 3, 0x405)], None, |_| None).rows.is_empty());
+    }
+
+    #[test]
+    fn distinct_move_names_survive_repeated_command_rows() {
+        let mut moves = rows(&["236S", "236S", "236S", "5K"]);
+        moves[0].name = "Stun Edge".into();
+        moves[1].name = "Stun Edge".into();
+        moves[2].name = "Air Stun Edge".into();
+        moves[3].name = "5K".into();
+        let hits = choices(&moves, vec![0, 1, 2, 3]);
+        assert_eq!(
+            hits.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["236S  Stun Edge", "236S  Air Stun Edge", "5K"]
+        );
     }
 
     #[test]

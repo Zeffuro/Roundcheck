@@ -7,7 +7,7 @@ fn clock(s: &Sample) -> Option<u32> {
     (a == b).then_some(a)
 }
 
-fn adjacent(a: &Sample, b: &Sample) -> bool {
+pub(crate) fn adjacent(a: &Sample, b: &Sample) -> bool {
     matches!(b.frame.checked_sub(a.frame), Some(0 | 1))
         && matches!((clock(a), clock(b)), (Some(x), Some(y)) if matches!(y.checked_sub(x), Some(0 | 1)))
 }

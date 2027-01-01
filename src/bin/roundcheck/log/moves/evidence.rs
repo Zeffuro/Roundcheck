@@ -237,7 +237,19 @@ fn report(log: &Log, seat: usize, actions: &usage::Meter, book: Option<&[Move]>)
         .iter()
         .filter(|r| !r.label.starts_with("CmnAct") && label(id, &r.label).is_none())
         .collect();
-    unknown.sort_by_key(|r| (hint(id, &r.label).is_none(), r.indices.len(), r.indices[0]));
+    unknown.sort_by_key(|r| {
+        (
+            super::context(id, &r.label).is_some(),
+            hint(id, &r.label).is_none(),
+            r.indices.len(),
+            r.indices[0],
+        )
+    });
+    let context_starts = unknown
+        .iter()
+        .filter(|row| super::context(id, &row.label).is_some())
+        .map(|r| r.indices.len())
+        .sum::<usize>();
     let total = unknown.iter().map(|r| r.indices.len()).sum::<usize>();
     let mut states = Vec::new();
     let mut budget = MAX_EXAMPLES;
@@ -259,13 +271,14 @@ fn report(log: &Log, seat: usize, actions: &usage::Meter, book: Option<&[Move]>)
             .collect::<Vec<_>>();
         budget -= examples.len();
         states.push(json!({
-            "state": state, "stanceFromState": mode, "hint": suggested,
+            "state": state, "context": super::context(id, state), "stanceFromState": mode, "hint": suggested,
             "starts": row.indices.len(), "examples": examples,
         }));
     }
     json!({
         "seat": seat + 1, "fighter": fighter, "characterId": id, "hasDustloop": book.is_some(),
-        "unmappedStarts": total, "omittedExamples": total - (MAX_EXAMPLES - budget),
+        "unmappedStarts": total, "contextStarts": context_starts, "needsReview": total - context_starts,
+        "omittedExamples": total - (MAX_EXAMPLES - budget),
         "omittedStates": unknown.len() - states.len(), "states": states,
     })
 }
@@ -275,7 +288,7 @@ pub(crate) fn extract(log: &Log, books: [Option<&[Move]>; 2]) -> Value {
     let seats = [0, 1].map(|i| report(log, i, &usage.actions[i], books[i]));
     json!({
         "schema": 1, "mappingRevision": move_data::active().revision,
-        "basis": "Unmapped state transitions excluding CmnAct. Hints and input candidates need manual review. No move counts are changed.",
+        "basis": "Unmapped state transitions excluding CmnAct. Known phases and missing state names are included as context. Other states need review. No move counts are changed.",
         "inputs": format!("Up to {LOOKBACK} preceding ticks. Relative numpad uses observed facing. New buttons are attack bit flags. Null means unavailable."),
         "buttons": {"P": 16, "K": 32, "S": 64, "H": 128, "D": 256},
         "limits": format!("At most {MAX_STATES} states and {MAX_EXAMPLES} examples per seat. Dustloop candidates use fresh presses up to 8 ticks before or at the start, up to 8 per press."),
@@ -317,29 +330,29 @@ mod tests {
 
     #[test]
     fn local_review_links_mirrored_motion_animation_and_snapshots_once() {
-        let state = "ABA_SP2_Moroha";
+        let state = "ABA_ULT2_Moroha";
         let log = observed(&[
             (1, 4, "CmnActStand"),
             (2, 6, "CmnActStand"),
             (3, 2, "CmnActStand"),
             (4, 10, "CmnActStand"),
             (5, 8, "CmnActStand"),
-            (6, 24, "CmnActStand"),
-            (7, 24, state),
-            (7, 24, state),
-            (8, 24, state),
+            (6, 36, "CmnActStand"),
+            (7, 36, state),
+            (7, 36, state),
+            (8, 36, state),
             (9, 0, "ABA_SP8"),
         ]);
         let data = extract(
             &log,
-            [None, Some(&[reference("JR 63214P"), reference("63214P")])],
+            [None, Some(&[reference("JR 632146K"), reference("632146K")])],
         );
         assert!(!data.to_string().contains("private"));
         assert_eq!(data["seats"][0]["unmappedStarts"], 0);
         let row = &data["seats"][1]["states"][0];
         assert_eq!(row["state"], state);
         assert_eq!(row["stanceFromState"], "Jealous Rage");
-        assert_eq!(row["hint"], "JR 63214P  JR Changing and Swaying");
+        assert_eq!(row["hint"], "JR 632146K  JR Keeper of the Key");
         assert_eq!(row["starts"], 1);
         let example = &row["examples"][0];
         assert_eq!(example["gameFrame"], 27);
@@ -351,13 +364,32 @@ mod tests {
         assert_eq!(example["start"]["observed"]["x"][1], 500);
         assert_eq!(example["start"]["observed"]["tension_raw"][1], 300);
         assert_eq!(example["start"]["observed"]["burst_raw"][1], 400);
-        assert_eq!(example["inputs"][5]["relative"], "4P");
-        assert_eq!(example["inputs"][5]["newButtons"], 16);
+        assert_eq!(example["inputs"][5]["relative"], "6K");
+        assert_eq!(example["inputs"][5]["newButtons"], 32);
         assert_eq!(example["inputs"][6]["newButtons"], 0);
         assert_eq!(
             example["dustloopCandidates"],
-            json!([{"before":1,"input":"JR 63214P","name":"Example"}])
+            json!([{"before":1,"input":"JR 632146K","name":"Example"}])
         );
+        assert_eq!(usage::analyze(&log).moves[1].total, 1);
+    }
+
+    #[test]
+    fn report_prioritizes_unidentified_starts_over_context_without_losing_either() {
+        let log = observed(&[
+            (1, 0, "WinActionWait"),
+            (2, 0, "ABA_Moroha_End"),
+            (3, 0, ""),
+            (4, 0, "NewSpecial"),
+            (5, 0, "ABA_SP2_Moroha"),
+        ]);
+        let data = extract(&log, [None, None]);
+        let seat = &data["seats"][1];
+        assert_eq!(seat["unmappedStarts"], 4);
+        assert_eq!(seat["contextStarts"], 3);
+        assert_eq!(seat["needsReview"], 1);
+        assert_eq!(seat["states"][0]["state"], "NewSpecial");
+        assert_eq!(seat["states"][3]["context"], "Missing state name");
         assert_eq!(usage::analyze(&log).moves[1].total, 1);
     }
 

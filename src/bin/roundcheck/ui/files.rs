@@ -7,11 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows_sys::{
-    Win32::{
-        Foundation::*,
-        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
-        UI::Controls::Dialogs::*,
-    },
+    Win32::{Foundation::*, UI::Controls::Dialogs::*},
     w,
 };
 
@@ -61,25 +57,9 @@ pub fn date(ms: u64) -> String {
     if ms == 0 {
         return "Preview".into();
     }
-    let Some(t) = ms
-        .checked_mul(10000)
-        .and_then(|v| v.checked_add(116444736000000000))
-    else {
+    let Some(local) = library::local_time(ms) else {
         return String::new();
     };
-    let raw = FILETIME {
-        dwLowDateTime: t as u32,
-        dwHighDateTime: (t >> 32) as u32,
-    };
-    let mut utc = SYSTEMTIME::default();
-    let mut local = SYSTEMTIME::default();
-    unsafe {
-        if FileTimeToSystemTime(&raw, &mut utc) == 0
-            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
-        {
-            return String::new();
-        }
-    }
     format!(
         "{:04}-{:02}-{:02}   {:02}:{:02}",
         local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute

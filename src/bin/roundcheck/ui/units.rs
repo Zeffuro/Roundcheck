@@ -16,7 +16,7 @@ pub(super) fn meter(tension: u32, burst: u32) -> String {
     )
 }
 
-fn opening(log: &log::Log) -> Option<u32> {
+pub(super) fn opening(log: &log::Log) -> Option<u32> {
     let mut previous = None;
     let mut count = 0;
     for sample in log

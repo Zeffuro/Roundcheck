@@ -8,15 +8,17 @@ pub(super) enum Section {
     Settings,
     Usage,
     FrameLog,
+    Patterns,
     History,
     Moves,
 }
 
-const TABS: [(Section, &str); 7] = [
+const TABS: [(Section, &str); 8] = [
     (Section::Replays, "Replays"),
     (Section::Feedback, "Feedback"),
     (Section::Usage, "Usage"),
     (Section::FrameLog, "Frame log"),
+    (Section::Patterns, "Patterns"),
     (Section::Moves, "Dustloop"),
     (Section::History, "History"),
     (Section::Settings, "Settings"),
@@ -46,6 +48,7 @@ impl App {
                 1,
             ),
             Section::Moves => return self.reference.scroll(delta),
+            Section::Patterns => return self.patterns.scroll(delta),
             Section::Usage => {
                 for page in &mut self.reference.pages {
                     page.scroll(delta);
@@ -73,7 +76,13 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         c.center(
             b,
             title,
-            if gap < 120 { -14 } else { -16 },
+            if gap < 85 {
+                -12
+            } else if gap < 120 {
+                -14
+            } else {
+                -16
+            },
             if active || inside(b, c.hover) {
                 TEXT
             } else {
@@ -139,6 +148,7 @@ pub fn paint(a: &mut App, c: &mut Canvas) {
         Section::Usage => usage::paint(a, c),
         Section::FrameLog => inspector::paint(a, c),
         Section::Moves => reference::paint(a, c),
+        Section::Patterns => patterns::paint(a, c),
         Section::History => history(a, c),
     }
     if a.show_tip {
@@ -402,7 +412,13 @@ fn replays(a: &mut App, c: &mut Canvas) {
             &format!(
                 "P{}    {}",
                 i + 1,
-                if mine { "YOUR SIDE" } else { "OPPONENT" }
+                if !mine {
+                    "OPPONENT"
+                } else if s.detected_side == Some(i) && !s.review.manual_side {
+                    "YOUR SIDE (AUTO)"
+                } else {
+                    "YOUR SIDE"
+                }
             ),
             -13,
             color,

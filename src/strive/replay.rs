@@ -1,4 +1,3 @@
-//! Byte offsets for the saved replay, load buffer and offline scene request.
 pub const REPLAY_SIZE: usize = 0xD542C;
 pub const INFO_OFFSET: usize = 8;
 pub const REPLAY_OFFSET: usize = 0x2C0;
@@ -10,6 +9,19 @@ pub const TEAMS: usize = 2;
 pub const MEMBERS: usize = 3;
 pub const SLOT_SIZE: usize = 0x18;
 pub const TEAM_SIZE: usize = MEMBERS * SLOT_SIZE;
+
+pub mod index {
+    pub const FIRST_SLOT: usize = 0x10;
+    pub const SLOTS: usize = 100;
+    pub const SIZE: usize = super::INFO_SIZE * SLOTS + 0x50;
+    pub const ACCOUNT: usize = 8;
+    pub const PROFILE: usize = ACCOUNT + 24;
+    pub const PROFILE_SIZE: usize = 52;
+    pub const PLAYER_STRIDE: usize = 0xE8;
+    pub const CHARACTER: usize = 0xE8;
+    pub const SAVED_AT: usize = 0x1E8;
+    pub const VERSION: usize = 0x258;
+}
 
 pub mod saved {
     pub const STAGE: usize = 1;

@@ -81,7 +81,6 @@ pub fn refresh(
             }
             Err(e) => {
                 failure = Some(format!("Icon {index}: {e}"));
-                // A missing or malformed asset need not block the rest of the roster.
                 if e.kind() != io::ErrorKind::InvalidData {
                     break;
                 }

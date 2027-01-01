@@ -9,6 +9,7 @@ A lightweight replay manager for Guilty Gear Strive on Windows.
 - **Replays** picks up new saves while you play. Use ↑ and ↓ to select a match, Space to check it, or Shift-click to check a range.
 - **Feedback** shows round results, unused meter and your biggest HP losses. Click an exchange to see what happened just before it.
 - **Usage** counts moves and button presses. Click a move to jump between uses.
+- **Patterns** compares openings, follow-ups, defense, spacing, meter and rematches across verified logs. Click a row to inspect an example.
 - **Frame log** opens paired video automatically. Scrub the health graph, jump to an event or add a note at the selected frame.
 
 <details>
@@ -24,7 +25,7 @@ A lightweight replay manager for Guilty Gear Strive on Windows.
 
 ## Getting started
 
-Pick a replay and click your character. You can already review inputs and add notes. For moves, damage and meter, close Strive, enable **Direct DLL** in Settings and click **Play via DLL**. Use **Reuse log** next time.
+Pick a replay. Roundcheck uses the local Steam save folder and replay index to find your side. Click either character to set it manually. You can already review inputs and add notes. For moves, damage and meter, close Strive, enable **Direct DLL** in Settings and click **Play via DLL**. Use **Reuse log** next time.
 
 Direct playback loads a DLL into a separate offline Strive session. It requires the [supported Steam build](src/strive.rs) and leaves the game folder alone. Keep it off for the regular replay menus.
 

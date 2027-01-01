@@ -1,5 +1,14 @@
 use super::*;
-use settings::{ENCODERS, FORMAT, Link, Mode, PREFIX, ProfileAction, Quality, profile_url};
+use settings::{
+    ENCODERS, FORMAT, Link, Mode, PREFIX, ProfileAction, Quality, SUBTITLES, profile_url, selected,
+};
+
+pub(super) const ENCODER_HINT: &str = "Auto tries hardware first, then CPU H.264.";
+
+fn toggle(c: &mut Canvas, rect: Box2, prefix: &str, action: Action, on: bool) {
+    let state = if on { "On" } else { "Off" };
+    c.segment(rect, &format!("{prefix}{state}"), action, on);
+}
 
 pub(super) fn paint(a: &App, c: &mut Canvas) {
     let width = c.w.min(1160);
@@ -43,13 +52,10 @@ pub(super) fn paint(a: &App, c: &mut Canvas) {
             o.mode == mode,
         );
     }
-    c.segment(
+    toggle(
+        c,
         [width - 220, 130, 172, 32],
-        if o.direct {
-            "Direct DLL   On"
-        } else {
-            "Direct DLL   Off"
-        },
+        "Direct DLL   ",
         Action::ToggleDirect,
         o.direct,
     );
@@ -208,38 +214,26 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
     let w = width - 60;
     let o = a.options;
     c.panel([30, 214, w, 204], PANEL, LINE);
-    c.label(48, 225, 140, "Encoder", -16, TEXT);
-    let title = ENCODERS
-        .iter()
-        .find(|row| row.0 == o.encoder)
-        .map_or("Auto", |e| e.1);
-    c.dropdown(
-        [196, 221, 207, 32],
-        title,
-        Action::Menu(menu::Kind::Encoder),
-    );
-    c.label(
-        420,
-        226,
-        width - 470,
-        "Auto tries hardware first, then CPU H.264.",
-        14,
-        DIM,
-    );
-    c.label(48, 263, 140, "Subtitles", -16, TEXT);
-    c.dropdown(
-        [196, 259, 207, 32],
-        &format!("{:?}", o.overlay),
-        Action::Menu(menu::Kind::Subtitles),
-    );
-    c.label(
-        420,
-        264,
-        width - 470,
-        "Optional input and health tracks in the MP4.",
-        14,
-        DIM,
-    );
+    for (y, label, title, kind, hint) in [
+        (
+            221,
+            "Encoder",
+            selected(&ENCODERS, o.encoder).1,
+            menu::Kind::Encoder,
+            ENCODER_HINT,
+        ),
+        (
+            259,
+            "Subtitles",
+            selected(&SUBTITLES, o.overlay).1,
+            menu::Kind::Subtitles,
+            "Optional input and health tracks in the MP4.",
+        ),
+    ] {
+        c.label(48, y + 4, 140, label, -16, TEXT);
+        c.dropdown([196, y, 207, 32], title, Action::Menu(kind));
+        c.label(420, y + 5, width - 470, hint, 14, DIM);
+    }
     c.label(48, 301, 143, "Video format", -16, TEXT);
     for (rect, label, action) in FORMAT {
         c.segment(
@@ -267,12 +261,7 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
         LIME,
     );
     c.label(48, 381, 146, "Game audio", -16, TEXT);
-    c.segment(
-        [196, 378, 80, 30],
-        if o.game_audio { "On" } else { "Off" },
-        Action::ToggleAudio,
-        o.game_audio,
-    );
+    toggle(c, [196, 378, 80, 30], "", Action::ToggleAudio, o.game_audio);
     c.label(
         292,
         382,
@@ -285,13 +274,10 @@ fn recording(a: &App, c: &mut Canvas, width: i32) {
         14,
         DIM,
     );
-    c.segment(
+    toggle(
+        c,
         [width - 277, 378, 229, 30],
-        if o.mask_hud {
-            "Hide player names   On"
-        } else {
-            "Hide player names   Off"
-        },
+        "Hide player names   ",
         Action::ToggleMask,
         o.mask_hud,
     );

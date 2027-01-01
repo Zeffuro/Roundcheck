@@ -9,6 +9,7 @@ mod meter;
 mod notation;
 pub use notation::Notation;
 mod replay;
+pub mod replay_index;
 pub mod replay_loader;
 pub mod strive;
 

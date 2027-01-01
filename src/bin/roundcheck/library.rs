@@ -1,3 +1,4 @@
+use roundcheck::replay_index::ReplayIndex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -5,6 +6,10 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
+};
+use windows_sys::Win32::{
+    Foundation::{FILETIME, SYSTEMTIME},
+    System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime},
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
@@ -45,7 +50,7 @@ fn numbered(name: &str) -> bool {
         .is_some_and(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn slot(path: &Path, name: &str) -> Result<Value, String> {
+fn read_save(path: &Path) -> Result<(Vec<u8>, u64), String> {
     let meta = path.symlink_metadata().map_err(|_| FILE)?;
     if !meta.is_file() || linked(&meta) {
         return Err(FILE.into());
@@ -74,6 +79,71 @@ fn slot(path: &Path, name: &str) -> Result<Value, String> {
     if after.len() != meta.len() || after.modified().map_err(|_| FILE)? != modified {
         return Err("Replay changed while reading. Try again.".into());
     }
+    Ok((bytes, date as u64))
+}
+
+pub fn local_time(ms: u64) -> Option<SYSTEMTIME> {
+    let ticks = ms
+        .checked_mul(10_000)?
+        .checked_add(116_444_736_000_000_000)?;
+    let raw = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    unsafe {
+        if FileTimeToSystemTime(&raw, &mut utc) == 0
+            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
+        {
+            return None;
+        }
+    }
+    Some(local)
+}
+
+const INDEX: &str = "REPLAY.sav";
+
+fn index(dir: &Path) -> Option<ReplayIndex> {
+    let folder = dir.file_name()?.to_str()?;
+    let (bytes, _) = read_save(&dir.join(INDEX)).ok()?;
+    ReplayIndex::from_save(&bytes, folder)
+}
+
+fn players(index: &ReplayIndex, slot: &Value) -> Option<(usize, Option<u64>)> {
+    let number = slot["name"].as_str()?.get(3..6)?.parse().ok()?;
+    let replay = &slot["replay"];
+    let local = local_time(slot["date"].as_u64()?)?;
+    let mut raw = FILETIME::default();
+    if unsafe { SystemTimeToFileTime(&local, &mut raw) } == 0 {
+        return None;
+    }
+    let ticks = (u64::from(raw.dwHighDateTime) << 32) | u64::from(raw.dwLowDateTime);
+    const MS_TO_1601: u64 = 50_491_123_200_000;
+    index.identify(
+        number,
+        [
+            replay["p1Character"].as_u64()?.try_into().ok()?,
+            replay["p2Character"].as_u64()?.try_into().ok()?,
+        ],
+        replay["battleVersion"].as_u64()?.try_into().ok()?,
+        MS_TO_1601 + ticks / 10_000,
+    )
+}
+
+fn identify(dir: &Path, slots: &mut [Value]) {
+    if let Some(index) = index(dir) {
+        for slot in slots {
+            if let Some((side, group)) = players(&index, slot) {
+                slot["rival"] = json!(group);
+                slot["localSide"] = json!(side);
+            }
+        }
+    }
+}
+
+fn slot(path: &Path, name: &str) -> Result<Value, String> {
+    let (bytes, date) = read_save(path)?;
     let replay: Value =
         serde_json::from_slice(&roundcheck::replay_json(&bytes)).map_err(|_| FILE)?;
     if replay["ok"] != true {
@@ -94,8 +164,11 @@ pub fn single(path: &Path) -> Result<Value, String> {
         .and_then(|s| s.to_str())
         .filter(|s| numbered(s))
         .ok_or(FILE)?;
-    check_folder(path.parent().ok_or(FILE)?).map_err(|_| FILE)?;
-    slot(path, name)
+    let dir = path.parent().ok_or(FILE)?;
+    check_folder(dir).map_err(|_| FILE)?;
+    let mut entry = slot(path, name)?;
+    identify(dir, std::slice::from_mut(&mut entry));
+    Ok(entry)
 }
 
 fn enumerate(
@@ -142,7 +215,7 @@ pub type Stamp = Vec<(PathBuf, u64, std::time::SystemTime)>;
 
 pub fn stamp(root: &Path) -> Result<Stamp, String> {
     let mut files = Vec::new();
-    enumerate(root, |path, _| {
+    let (dir, _) = enumerate(root, |path, _| {
         let meta = path.symlink_metadata().map_err(|_| FILE)?;
         if meta.is_file() && !linked(&meta) {
             files.push((
@@ -153,6 +226,14 @@ pub fn stamp(root: &Path) -> Result<Stamp, String> {
         }
         Ok(())
     })?;
+    let path = dir.join(INDEX);
+    if let Ok(meta) = path.symlink_metadata()
+        && meta.is_file()
+        && !linked(&meta)
+        && let Ok(modified) = meta.modified()
+    {
+        files.push((path, meta.len(), modified));
+    }
     files.sort_unstable();
     Ok(files)
 }
@@ -163,6 +244,7 @@ pub fn scan(root: &Path) -> Result<(PathBuf, Value), String> {
         slots.push(slot(path, name)?);
         Ok(())
     })?;
+    identify(&dir, &mut slots);
     slots.sort_unstable_by(|a, b| {
         b["date"]
             .as_u64()
@@ -208,6 +290,30 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Set ROUNDCHECK_ACCOUNT and ROUNDCHECK_SIDES to a local folder and expected slot-to-side JSON"]
+    fn check_local_index() {
+        let dir = PathBuf::from(std::env::var_os("ROUNDCHECK_ACCOUNT").unwrap());
+        let expected: Value = serde_json::from_slice(
+            &fs::read(std::env::var_os("ROUNDCHECK_SIDES").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let (_, data) = scan(&dir).unwrap();
+        let slots = data["slots"].as_array().unwrap();
+        assert!(!slots.is_empty());
+        assert_eq!(slots.len(), expected.as_object().unwrap().len());
+        let mut counts = [0; 2];
+        for row in slots {
+            let name = row["name"].as_str().unwrap();
+            let n = name[3..6].parse::<usize>().unwrap();
+            let side = expected[n.to_string()].as_u64().unwrap() as usize;
+            assert_eq!(row["localSide"], side, "{name}");
+            assert_eq!(single(&dir.join(name)).unwrap()["localSide"], side);
+            counts[side] += 1;
+        }
+        println!("Detected sides {counts:?}");
+    }
+
+    #[test]
     fn account_and_open_agree_until_slot_changes() {
         let root = Scratch::new();
         let account = root.0.join("12345678901234567");
@@ -238,6 +344,21 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), bytes);
         fs::write(&path, plain(3)).unwrap();
         assert_ne!(single(&path).unwrap()["id"], slot["id"]);
+    }
+
+    #[test]
+    fn late_index_changes_the_watch_stamp_without_becoming_a_replay() {
+        let root = Scratch::new();
+        let account = root.0.join("42");
+        fs::create_dir(&account).unwrap();
+        fs::write(account.join("REP002.sav"), plain(7)).unwrap();
+        let before = stamp(&root.0).unwrap();
+        fs::write(account.join("REPLAY.sav"), b"REPL").unwrap();
+        assert_ne!(stamp(&root.0).unwrap(), before);
+        let (_, data) = scan(&root.0).unwrap();
+        assert_eq!(data["slots"].as_array().unwrap().len(), 1);
+        assert!(data["slots"][0].get("localSide").is_none());
+        assert_eq!(data["skipped"], 0);
     }
 
     #[test]

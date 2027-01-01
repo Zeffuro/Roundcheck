@@ -53,9 +53,18 @@ fn load_log(path: &Path, meta: Option<serde_json::Value>) -> Outcome<log::Log> {
     if csv
         && log.samples.first().is_some_and(|s| s.observed.is_some())
         && let Some(meta) = meta
-        && meta["observedSha256"] == format!("{:x}", Sha256::digest(&bytes))
+        && let Some(id) = meta["requestedSha256"].as_str()
+        && let digest = Sha256::digest(&bytes)
+        && meta["observedSha256"] == format!("{digest:x}")
     {
-        log.replay_id = meta["requestedSha256"].as_str().map(str::to_owned);
+        log.capture = Some(
+            Sha256::new()
+                .chain_update(id)
+                .chain_update(digest)
+                .finalize()
+                .into(),
+        );
+        log.replay_id = Some(id.to_owned());
         log.characters = serde_json::from_value(meta["characters"].clone()).ok();
         log.coverage = serde_json::from_value(meta["clockComparison"].clone()).ok();
     }
@@ -201,7 +210,7 @@ impl App {
         {
             self.facts.insert(
                 id.clone(),
-                filters::Fact::new(log, self.recording_csv.is_some()),
+                filters::Fact::with_usage(log, self.recording_csv.is_some(), &self.meter.data),
             );
         }
         self.sample = 0;
@@ -303,14 +312,15 @@ impl App {
         }
         let video =
             self.facts.get(id).is_some_and(|f| f.video) || recording_folder(&path, id).is_some();
-        self.facts
-            .insert(id.clone(), filters::Fact::new(&log, video));
         let paths = self.observations.entry(id.clone()).or_default();
         paths.retain(|p| p != &path);
         paths.insert(0, path.clone());
         rank(id, paths);
         if self.slots.get(self.selected).is_some_and(|s| &s.id == id) {
             self.set_log(path, log);
+        } else {
+            self.facts
+                .insert(id.clone(), filters::Fact::new(&log, video));
         }
         self.identify_clips();
         Ok(())
@@ -383,7 +393,16 @@ mod tests {
         }
         let paths = scan(&root).remove(&id).unwrap();
         assert_eq!(paths.len(), 2);
-        let (csv, _) = find(&id, &paths).unwrap();
+        let (csv, log) = find(&id, &paths).unwrap();
+        assert!(log.capture.is_some());
+        assert_eq!(log.capture, read_log(&csv).unwrap().capture);
+        assert!(
+            read_log(&root.join("stale/observed.csv"))
+                .unwrap()
+                .capture
+                .is_none()
+        );
+        assert!(serde_json::to_value(log).unwrap().get("capture").is_none());
         assert_eq!(csv, root.join("good/observed.csv"));
         std::fs::write(root.join("stale/replay.mp4"), b"stub").unwrap();
         assert!(find_recording(&id, &csv, &paths).is_none());

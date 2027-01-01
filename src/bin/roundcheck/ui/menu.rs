@@ -38,13 +38,7 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
             }
         }
         Menu(Kind::Subtitles) => {
-            use settings::Overlay::*;
-            for (value, title) in [
-                (Off, "Off"),
-                (Inputs, "Inputs"),
-                (Stats, "Stats"),
-                (Both, "Inputs and stats"),
-            ] {
+            for (value, title, _) in settings::SUBTITLES {
                 push(title, Overlay(value), a.options.overlay == value);
             }
         }
@@ -86,7 +80,7 @@ fn choices(a: &App, menu: Action) -> Vec<(String, Action, bool)> {
                 let active = f
                     .pair
                     .as_ref()
-                    .is_some_and(|p| p == chars || p[0] == chars[1] && p[1] == chars[0]);
+                    .is_some_and(|p| filters::same_matchup(p, chars));
                 push(&chars.join(" vs "), Filter(Key::Matchup(Some(i))), active);
             }
         }
@@ -264,7 +258,7 @@ pub(super) fn tip(c: &mut Canvas) {
         return;
     };
     let text = match action {
-        Menu(Kind::Encoder) => "Auto tries your graphics hardware first, then CPU H.264.",
+        Menu(Kind::Encoder) => settings_view::ENCODER_HINT,
         Menu(Kind::Subtitles) => "Switchable subtitles keep the video image clear.",
         Menu(Kind::State) => "Live clips count as video. They do not create a frame log.",
         Menu(Kind::Limit(_)) => "Oldest automatic files first. Protected matches stay.",

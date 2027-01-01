@@ -16,6 +16,7 @@ mod inspector;
 mod landmarks;
 mod menu;
 mod observations;
+mod patterns;
 mod playback;
 mod player;
 mod portraits;
@@ -51,6 +52,7 @@ use windows_sys::{
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
+    Pattern(patterns::Change),
     Menu(menu::Kind),
     Speed,
     ClearChecks,
@@ -121,6 +123,7 @@ struct App {
     filters: filters::Filters,
     facts: filters::Facts,
     settings_page: u8,
+    patterns: patterns::Panel,
     auto: automatic::Automatic,
     batch: batch::Batch,
     observations: observations::Index,
@@ -210,6 +213,7 @@ pub fn init(hwnd: HWND, preview: bool) -> std::io::Result<()> {
         filters: Default::default(),
         facts: Default::default(),
         settings_page: 0,
+        patterns: Default::default(),
         auto: Default::default(),
         batch: Default::default(),
         options: settings::load(),
@@ -353,6 +357,7 @@ impl App {
                 .ok_or("No matching replay frame for a note.")?;
         }
         match action {
+            Pattern(change) => return self.change_pattern(hwnd, change),
             Menu(_) | NotationMenu => unreachable!(),
             Speed => self.player.toggle_speed(),
             SetNotation(n) => self.notation.set(n, self.preview)?,
@@ -539,7 +544,7 @@ impl App {
                     Section::Usage => usage::export(self)?,
                     Section::History => files::export(&self.history, "history")?,
                     Section::Moves => return Ok(()),
-                    Section::Feedback | Section::Settings => return Ok(()),
+                    Section::Feedback | Section::Settings | Section::Patterns => return Ok(()),
                 };
             }
             Icons => self.portraits.refresh(hwnd, true, false),
@@ -551,10 +556,8 @@ impl App {
                 };
                 match action {
                     Side(seat) => slot.update(|r| {
-                        if r.side != seat && matches!(r.result, 1 | 2) {
-                            r.result = 3 - r.result
-                        }
-                        r.side = seat;
+                        r.select_side(seat);
+                        r.manual_side = true;
                     })?,
                     SetResult(value) => {
                         slot.update(|r| {

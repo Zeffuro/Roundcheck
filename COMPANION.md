@@ -12,6 +12,17 @@ Roundcheck reads numbered saves in `%LOCALAPPDATA%\GGST\Saved\SaveGames`. The ap
 
 For automatic menu selection use the English menus, default keyboard controls and Saved Replay sorted by Match Date. Keep the game in focus. Direct playback skips those steps and requests an offscreen window. Steam can take focus during startup. Roundcheck asks its own offscreen replay window to close after each match.
 
+## Patterns
+
+Choose the full library, the selected matchup or checked games. Only verified logs with a detected or manually chosen side count. Use **Checked** to isolate a patch or session. Results follow your overrides. A question mark means the result is unknown.
+
+- **Conversions** counts a recognized move at an HP drop followed by a fresh hit reaction within two game frames. The rate measures how often another move starts and damage follows within 60 frames while the reaction continues. Finishing openers and incomplete windows stay out of the rate.
+- **Habits** finds moves where the opponent was guarding, then hit you as your move ended. **Defense** ranks opposing openers by frequency. These observations cannot prove a punish or a guaranteed combo.
+- **Spacing** groups opening hits by horizontal gap relative to round start. **Resources** shows your gauges before confirmed round losses.
+- **Rematches** compares the first and later results against repeat profiles in the selection. Group numbers can change with the selection. Roundcheck compares profiles in memory and leaves them out of summaries.
+
+Click a row to open the original frame log. **Next** cycles examples. **Copy summary** copies the current table without notes or player identities.
+
 ## Video
 
 Run `Install FFmpeg.cmd` from the extracted ZIP. It downloads [Gyan's FFmpeg 9.1 Essentials build](https://www.gyan.dev/ffmpeg/builds/), verifies the archive and extracts only `ffmpeg.exe` beside Roundcheck. It leaves existing files and PATH alone. For offline setup, put the original `ffmpeg-9.1-essentials_build.zip` beside the script first. FFmpeg has its [own license](https://ffmpeg.org/legal.html).

@@ -128,18 +128,6 @@ pub(super) enum Overlay {
     Both,
 }
 
-#[cfg(test)]
-impl Overlay {
-    pub fn next(self) -> Self {
-        match self {
-            Self::Off => Self::Inputs,
-            Self::Inputs => Self::Stats,
-            Self::Stats => Self::Both,
-            Self::Both => Self::Off,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Encoder {
     #[default]
@@ -155,7 +143,23 @@ pub(super) enum Encoder {
     IntelAv1,
 }
 
-pub(super) const ENCODERS: [(Encoder, &str, Option<&str>); 10] = [
+type Choice<T> = (T, &'static str, Option<&'static str>);
+
+pub(super) fn selected<T: Copy + PartialEq>(choices: &[Choice<T>], value: T) -> Choice<T> {
+    *choices
+        .iter()
+        .find(|row| row.0 == value)
+        .expect("recording choice")
+}
+
+pub(super) const SUBTITLES: [Choice<Overlay>; 4] = [
+    (Overlay::Off, "Off", None),
+    (Overlay::Inputs, "Inputs", Some("inputs")),
+    (Overlay::Stats, "Stats", Some("stats")),
+    (Overlay::Both, "Inputs and stats", Some("both")),
+];
+
+pub(super) const ENCODERS: [Choice<Encoder>; 10] = [
     (Encoder::Auto, "Auto", None),
     (Encoder::H264, "Auto H.264", Some("h264")),
     (Encoder::NvidiaH264, "NVIDIA H.264", Some("h264_nvenc")),
@@ -251,14 +255,11 @@ impl Options {
                 if self.game_audio {
                     args.push("--game-audio");
                 }
-                match self.overlay {
-                    Overlay::Off => {}
-                    Overlay::Inputs => args.extend(["--overlay", "inputs"]),
-                    Overlay::Stats => args.extend(["--overlay", "stats"]),
-                    Overlay::Both => args.extend(["--overlay", "both"]),
+                if let Some(name) = selected(&SUBTITLES, self.overlay).2 {
+                    args.extend(["--overlay", name]);
                 }
-                if let Some((_, _, Some(name))) = ENCODERS.iter().find(|e| e.0 == self.encoder) {
-                    args.extend(["--encoder", *name]);
+                if let Some(name) = selected(&ENCODERS, self.encoder).2 {
+                    args.extend(["--encoder", name]);
                 }
             }
         }
@@ -395,8 +396,17 @@ mod tests {
         }
         save(&dir, defaults).unwrap();
         assert_eq!(load_from(&dir), defaults);
-        let mut overlay = Overlay::Off;
-        for value in [None, Some("inputs"), Some("stats"), Some("both")] {
+        assert_eq!(
+            SUBTITLES.map(|(overlay, label, _)| (overlay, label)),
+            [
+                (Overlay::Off, "Off"),
+                (Overlay::Inputs, "Inputs"),
+                (Overlay::Stats, "Stats"),
+                (Overlay::Both, "Inputs and stats"),
+            ]
+        );
+        let flags = [None, Some("inputs"), Some("stats"), Some("both")];
+        for ((overlay, _, _), value) in SUBTITLES.into_iter().zip(flags) {
             let mut options = Options {
                 overlay,
                 ..defaults
@@ -425,9 +435,7 @@ mod tests {
                     }
                 }
             }
-            overlay = overlay.next();
         }
-        assert_eq!(overlay, Overlay::Off);
         let file = dir.join("playback.json");
         std::fs::write(&file, br#"["Record","Inputs"]"#).unwrap();
         assert_eq!(

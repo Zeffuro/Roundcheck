@@ -6,13 +6,18 @@ pub(super) type Facts = HashMap<String, Fact>;
 pub(super) struct Fact {
     pub video: bool,
     pub bars: Vec<[u8; 2]>,
+    pub patterns: patterns::Match,
     score: Option<[u32; 2]>,
 }
 impl Fact {
     pub fn new(log: &log::Log, video: bool) -> Self {
+        Self::with_usage(log, video, &log::usage::analyze(log))
+    }
+    pub fn with_usage(log: &log::Log, video: bool, usage: &log::usage::Summary) -> Self {
         Self {
             video,
             bars: automatic::expected(log),
+            patterns: patterns::Match::read(log, usage),
             score: log::review::score(log),
         }
     }
@@ -53,7 +58,7 @@ pub(super) struct Filters {
     pub status: Status,
 }
 
-fn result(slot: &Slot, fact: Option<&Fact>) -> (usize, Option<[u32; 2]>) {
+pub(super) fn result(slot: &Slot, fact: Option<&Fact>) -> (usize, Option<[u32; 2]>) {
     if slot.review.hide_result {
         return (0, None);
     }
@@ -100,12 +105,13 @@ pub(super) fn badge(slot: &Slot, fact: Option<&Fact>, long: bool) -> String {
     }
 }
 
+pub(super) fn same_matchup(pair: &[String; 2], chars: &[String; 2]) -> bool {
+    pair == chars || pair[1] == chars[0] && pair[0] == chars[1]
+}
 impl Filters {
     fn matches(&self, s: &Slot, fact: Option<&Fact>, live: bool) -> bool {
         self.version.is_none_or(|v| s.version == v)
-            && self.pair.as_ref().is_none_or(|pair| {
-                pair == &s.chars || pair[1] == s.chars[0] && pair[0] == s.chars[1]
-            })
+            && self.pair.as_ref().is_none_or(|p| same_matchup(p, &s.chars))
             && match self.status {
                 Status::All => true,
                 Status::Log => fact.is_some(),
@@ -224,6 +230,7 @@ mod tests {
             video: true,
             bars: vec![],
             score: Some([2, 0]),
+            ..Default::default()
         };
         let f = Filters {
             version: Some(slot.version),

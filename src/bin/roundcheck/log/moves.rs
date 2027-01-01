@@ -13,6 +13,29 @@ pub(crate) fn hint(character: Option<u8>, name: &str) -> Option<&'static str> {
     move_data::active().hint(fighter_name(character)?, name)
 }
 
+pub(crate) fn context(character: Option<u8>, name: &str) -> Option<&'static str> {
+    match name {
+        "HomingJump" | "HomingJumpLoop" => Some("Homing jump"),
+        "WinActionWait" => Some("Victory pose"),
+        "ThrowExe" | "AirThrowExe" => Some("Throw animation"),
+        _ if name.starts_with("WSB_") || name.starts_with("WorldSideBreak_") => Some("Wall break"),
+        _ if name.ends_with("Exe") || name.ends_with("_exe") => Some("Move execution"),
+        _ if name
+            .strip_prefix("Action ")
+            .is_some_and(|id| id.parse::<u32>().is_ok()) =>
+        {
+            Some("Missing state name")
+        }
+        _ => match (fighter_name(character)?, name) {
+            ("Faust", "CrouchFWalk" | "CrouchBWalk") => Some("Crouching movement"),
+            ("Zato", "Fly") => Some("Flight"),
+            ("Ino", "AirHover_6") => Some("Air hover"),
+            ("A.B.A", "ABA_Moroha_End") => Some("Jealous Rage ended"),
+            _ => None,
+        },
+    }
+}
+
 fn normal<'a>(fighter: Option<&str>, name: &str, variants: &'a [Variant]) -> Option<&'a str> {
     let command = name.strip_prefix("NmlAtk")?;
     Some(match command {
@@ -53,6 +76,8 @@ pub(crate) fn label(character: Option<u8>, name: &str) -> Option<String> {
 
 pub(crate) fn shared(fighter: Option<&str>, name: &str, variants: &[Variant]) -> Option<String> {
     match name {
+        "CounterBlitz" => return Some("ch6D  Counter Blitz".into()),
+        "DustFinish" => return Some("j.XX during Homing Jump  Finish Blow".into()),
         "NmlAtkThrow" => return Some("Throw  Ground Throw".into()),
         "NmlAtkAirThrow" => return Some("j.Throw  Air Throw".into()),
         _ => {}
@@ -146,7 +171,21 @@ mod tests {
                 label(Some(id), "NmlAtkAirThrow").as_deref(),
                 Some("j.Throw  Air Throw")
             );
-            for state in ["ThrowExe", "AirThrowExe", "CounterBlitz", "NmlAtkThrowEnd"] {
+            assert_eq!(
+                label(Some(id), "CounterBlitz").as_deref(),
+                Some("ch6D  Counter Blitz")
+            );
+            assert_eq!(
+                label(Some(id), "DustFinish").as_deref(),
+                Some("j.XX during Homing Jump  Finish Blow")
+            );
+            for state in [
+                "ThrowExe",
+                "AirThrowExe",
+                "CounterBlitzExe",
+                "DustFinishEnd",
+                "NmlAtkThrowEnd",
+            ] {
                 assert_eq!(label(Some(id), state), None);
             }
         }
@@ -179,7 +218,7 @@ mod tests {
             (0, "GunFlameExtra"),
             (1, "GunFlame"),
             (15, "Swing_pattern7"),
-            (19, "TST_Special5"),
+            (19, "TST_Special5_exe"),
             (22, "Special4"),
             (23, "AttackMagic_01"),
             (27, "SLY_ULT_01"),
@@ -210,6 +249,30 @@ mod tests {
     }
 
     #[test]
+    fn retail_mappings_keep_shared_commands_and_variants_distinct() {
+        for (seat, state, expected) in [
+            (32, "USG_Special_02_Air", "j.236S  Air Gekirin"),
+            (32, "USG_Special_02", "236S  Gekirin"),
+            (32, "USG_Special_04", "22K/S/H  Asanagi no Kokyuu"),
+            (19, "TST_Special5", "214K  Possession"),
+            (19, "TST_Special6", "j.214K  Air Possession"),
+            (2, "Arisugawa", "214P/K  Arisugawa Sparkle"),
+            (23, "Draw_or_Discard_air", "j.214X  Air Draw or Discard"),
+            (33, "ABS_Special_03", "214S  KY-zen Blitz"),
+            (33, "ABS_Special_02_Land", "236S  Jun-KY Bargain"),
+        ] {
+            assert_eq!(label(Some(seat), state).as_deref(), Some(expected));
+            assert_eq!(hint(Some(seat), state), None);
+            assert_eq!(label(Some(1), state), None);
+            assert_eq!(label(Some(seat), &format!("{state}_exe")), None);
+        }
+        assert!(hint(Some(32), "USG_Special_06").is_some());
+        assert_eq!(label(Some(32), "USG_Special_06"), None);
+        assert_eq!(context(Some(6), "CrouchFWalk"), Some("Crouching movement"));
+        assert_eq!(context(Some(1), "CrouchFWalk"), None);
+    }
+
+    #[test]
     fn reviewed_follow_ups_require_the_right_fighter_and_exact_state() {
         for (seat, state, expected) in [
             (6, "NmlAtk5D2nd", "5HH  5H follow-up"),
@@ -217,6 +280,9 @@ mod tests {
             (30, "NmlAtkC_2C", "S~2S  2S follow-up"),
             (30, "NmlAtkD_2D", "H~2H  2H follow-up"),
             (30, "NmlAtkD_5D", "H~5H  5H follow-up"),
+            (25, "NmlAtk5D_2nd", "5HH  5H follow-up"),
+            (31, "NmlAtk2C_2nd", "2SS  2S follow-up"),
+            (6, "Hikimodoshi", "41236K 4  Pull Back"),
             (6, "NiceShot", "41236K 4 H  Hole in One!"),
         ] {
             assert_eq!(label(Some(seat), state).as_deref(), Some(expected));
@@ -228,7 +294,7 @@ mod tests {
         assert_eq!(label(Some(6), "NmlAtk5D_2nd"), None);
         assert_eq!(label(Some(30), "NmlAtkC_5C"), None);
         assert_eq!(label(Some(6), "NiceShot_NoHasei"), None);
-        assert_eq!(label(Some(6), "Hikimodoshi"), None);
+        assert_eq!(label(Some(6), "HikimodoshiExe"), None);
     }
 
     #[test]
@@ -247,20 +313,21 @@ mod tests {
         assert_eq!(usage.moves[0].total, 2);
         assert_eq!(usage.moves[0].rows[0].indices, [0, 5]);
         assert_eq!(usage.moves[0].rows[0].label, "214P/K/S  Scarecrow");
-        assert_eq!(usage.moves[1].total, 5);
+        assert_eq!(usage.moves[1].total, 6);
         for (i, expected) in [
             (0, "JR 214H  JR Bonding and Dissolving"),
             (2, "63214P  Changing and Swaying"),
             (3, "JR 214K  JR Haul and Heed"),
             (4, "214S  Frenzy and Astonishment"),
             (5, "623H  Judgment and Sentiment"),
+            (6, "JR 63214P  JR Changing and Swaying"),
         ] {
             let state = &log.samples[i].action[1];
             assert_eq!(label(Some(26), state).as_deref(), Some(expected));
             assert_eq!(hint(Some(26), state), None);
             assert_eq!(label(Some(6), state), None);
         }
-        assert!(hint(Some(26), "ABA_SP2_Moroha").is_some());
+        assert!(hint(Some(26), "ABA_ULT2_Moroha").is_some());
         assert!(hint(Some(6), "Kuebiko").is_none());
         assert_eq!(label(Some(26), "Kuebiko"), None);
     }

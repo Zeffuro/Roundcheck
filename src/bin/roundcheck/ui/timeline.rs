@@ -98,7 +98,7 @@ fn hint(runs: &Runs, press: u32, rows: Option<&[Move]>, facing: Option<u8>) -> S
     let Some(rows) = rows else {
         return "Choose this character in Dustloop for command hints.".into();
     };
-    let hits = matching::oriented(runs, press, rows, facing);
+    let hits = matching::choices(rows, matching::oriented(runs, press, rows, facing));
     if hits.is_empty() {
         return String::new();
     }
@@ -110,10 +110,7 @@ fn hint(runs: &Runs, press: u32, rows: Option<&[Move]>, facing: Option<u8>) -> S
     let choices = hits
         .iter()
         .take(3)
-        .map(|&i| {
-            let row = &rows[i];
-            format!("{}  {}", row.input, row.name)
-        })
+        .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("   or   ");
     let side = match facing {

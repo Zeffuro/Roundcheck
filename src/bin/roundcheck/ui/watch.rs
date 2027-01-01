@@ -78,6 +78,7 @@ fn merge(rows: &mut [Slot], previous: &[Slot]) -> usize {
     for row in rows {
         if let Some(prev) = old.get(&row.id) {
             row.review = prev.review.clone();
+            row.review.apply_detection(row.detected_side);
             row.frames = prev.frames;
             row.seat_frames = prev.seat_frames;
         } else {
@@ -297,6 +298,15 @@ fn discovery_waits_for_completed_new_and_reused_slots() {
     assert_eq!(merge(&mut updated, &before), 0);
     assert_eq!(updated[0].seat_frames, [555, 554]);
     assert_eq!(updated[0].review.side, 1);
+    updated[0].detected_side = Some(0);
+    before[0].review.result = 1;
+    merge(&mut updated, &before);
+    assert_eq!(updated[0].review.side, 0);
+    assert_eq!(updated[0].review.result, 2);
+    before[0].review.manual_side = true;
+    merge(&mut updated, &before);
+    assert_eq!(updated[0].review.side, 1);
+    assert_eq!(updated[0].review.result, 1);
     std::fs::remove_file(path).unwrap();
     assert!(
         updates

@@ -82,6 +82,22 @@ function evidence(code, state, move, effects) {
 }
 
 function checkDustloop(moves, state, input, name) {
+  if (state === 'Arisugawa') {
+    assert.equal(input, '214P/K')
+    for (const button of 'PK') assert.deepEqual([...moves.get('214' + button)], [button + ' ' + name], state)
+    return
+  }
+  if (state === 'Draw_or_Discard' || state === 'Draw_or_Discard_air') {
+    const air = state.endsWith('_air')
+    assert.equal(input, air ? 'j.214X' : '214X')
+    assert.equal(name, air ? 'Air Draw or Discard' : 'Draw or Discard')
+    for (const action of ['Draw', 'Discard']) assert.deepEqual([...moves.get('214X (' + action + ')')], [action])
+    return
+  }
+  if (['ABS_Special_02_Land','ABS_Special_03'].includes(state)) {
+    for (const level of [1,2,3]) assert(moves.has(input + ' Level ' + level), state)
+    return
+  }
   if (state === 'Kuebiko') {
     assert.equal(input, '214P/K/S')
     assert.equal(name, 'Scarecrow')
@@ -90,7 +106,7 @@ function checkDustloop(moves, state, input, name) {
     }
     return
   }
-  let command = input
+  let command = state === 'TST_Special6' ? input.replace(/^j\./, '') : input
   if (state.startsWith('YOYO_')) command = input.replace(/^j\./, '').replace(/^214[SH]$/, '214S/H')
   if (state.startsWith('ELP_Special1_')) command = input.slice(0, -1) + 'S/H'
   if (state === 'Magic_air') command = '236X'
@@ -100,6 +116,8 @@ function checkDustloop(moves, state, input, name) {
   let [expected] = names
   if (/Swing_pattern\d$/.test(state) || state === 'GLD_Ultimate2' || state === 'Drone') expected = expected.split(' (')[0]
   if (/^(VaporThrust[CD]|AirStunEdge[12])$/.test(state)) expected = expected.replace(/\b[SH] /, '')
+  if (state === 'TST_Special6') expected = 'Air ' + expected
+  if (state === 'Rensen_Bomb_Just') expected += ' (Just)'
   if (state === 'EddieSurround') expected = expected.replaceAll('"', '')
   if (state === 'KAO_SP02_HF_Add' || state === 'KAO_SP11_NE_Add') {
     assert.equal(expected, 'Follow-up Attack')
@@ -156,12 +174,30 @@ const aliases = {Ino:'I-No', Jacko:'Jack-O', HappyChaos:'Happy Chaos', Zato:'Zat
 const counts = {}
 const reviewed = {
   'A.B.A': ['ABA_SP1_Land', 'ABA_SP1_Land_Moroha', 'ABA_SP2', 'ABA_SP3', 'ABA_SP3_Moroha',
-    'ABA_SP5', 'ABA_SP5_Moroha', 'ABA_SP6', 'ABA_SP6_Moroha', 'ABA_SP7', 'ABA_SP8'],
+    'ABA_SP5', 'ABA_SP5_Moroha', 'ABA_SP6', 'ABA_SP6_Moroha', 'ABA_SP7', 'ABA_SP8',
+    'ABA_SP1_Air_Moroha', 'ABA_SP2_Moroha', 'ABA_ULT2'],
+  Asuka: ['PhysicalLaw', 'Draw_or_Discard', 'Draw_or_Discard_air'],
+  Bridget: ['KillMachine_Land', 'Rolling'],
+  Elphelt: ['ELP_Special3_Start_easy_2nd'],
+  Ino: ['Kyouai'],
+  Jam: ['USG_Special_01', 'USG_Special_01_Air', 'USG_Special_02', 'USG_Special_02_Air',
+    'USG_Special_03', 'USG_Special_03_Air', 'USG_Special_04', 'USG_Special_05', 'USG_Special_07', 'USG_Special_08'],
+  May: ['Arisugawa', 'IrukasanJump'],
+  'Robo-Ky': ['ABS_Special_02_Land', 'ABS_Special_03', 'ABS_Special_04'],
   Ky: ['Lightning'],
   Unika: ['UNI_SP00_Edge', 'UNI_SP03_Dipper', 'UNI_SP04_Sever', 'UNI_SP05_Slash', 'UNI_ULT00_MDBuster'],
-  Faust: ['NiceShot', 'Kuebiko'],
+  Faust: ['NiceShot', 'Kuebiko', 'Hikimodoshi'],
+}
+// These retail commands are missing or marked unresolved in the pinned dataset.
+const retail = {
+  'Testament TST_Special5': '214K',
+  'Testament TST_Special6': 'j.214K',
+  'Bridget LoopTheLoop': '632146S',
+  'Faust SugoiNaNaNaNanigaDerukana': '236236236P',
 }
 const followUps = {
+  'Lucy NmlAtk2C_2nd': '2SS',
+  'Elphelt NmlAtk5D_2nd': '5HH',
   'Faust NmlAtk5D2nd': '5HH',
   'Bridget NmlAtk5D_2nd': 'H',
   'Unika NmlAtkC_2C': 'S~2S',
@@ -177,6 +213,8 @@ function gapKind(state, move, tentative) {
 for (const [id, fighter] of fighters.entries()) {
   const moves = dust.get(names[id])
   assert(moves?.has('6D or 4D') && moves.has('j.6D or j.4D'), fighter)
+  assert(moves.get('j.XX during Homing Jump')?.has('Finish Blow'), fighter)
+  if (['Faust', 'Ino', 'Ky', 'May', 'Zato'].includes(fighter)) assert(moves.get('ch6D')?.has('Counter Blitz'), fighter)
   const inputs = new Set([...moves.keys()].map(input => input.split(' Level ')[0]))
   for (const cmd of '5P 5K c.S f.S 5H 5D 2P 2K 2S 2H 2D 6P 6H j.P j.K j.S j.H j.D'.split(' ')) {
     const present = fighter !== 'HappyChaos' || !['2H', '6H'].includes(cmd)
@@ -210,7 +248,7 @@ for (const [id, fighter] of fighters.entries()) {
     if (normal) {
       assert.equal(input, normal)
       assert.deepEqual([...moves.get(input)], [''], state)
-      assert.equal(name, (input.split('~')[1] ?? '5H') + ' follow-up')
+      assert.equal(name, (input.split('~')[1] ?? (input === '2SS' ? '2S' : '5H')) + ' follow-up')
       if (fighter === 'Unika') {
         assert.equal(source[state].category, 'command normal')
         assert.equal(source[state].notation, input.slice(1))
@@ -220,7 +258,11 @@ for (const [id, fighter] of fighters.entries()) {
     }
     checkDustloop(moves, state, input, name)
     let kind = 'StriveLabs'
-    if (fighter === 'Ragna') {
+    const command = retail[fighter + ' ' + state]
+    if (command) {
+      assert.equal(input, command, state)
+      kind = 'retail'
+    } else if (fighter === 'Ragna') {
       const expected = name.replace(/^Air (.+)$/, '$1 (mid-air)')
       assert(labels.includes('{"' + state + '","' + expected + '"}'), state)
     } else {
@@ -229,12 +271,18 @@ for (const [id, fighter] of fighters.entries()) {
       let notation = move.notation.replace('spell', '236X').replace('~X~', '~P/K~')
         .replace('[4]6H~P', '[4]6H P').replace('214K~H', '214K H')
       if (state.startsWith('KSMH_')) notation = notation.replace('~', ' ')
-      if (fighter === 'Faust' && state === 'NiceShot') notation = notation.replaceAll('~', ' ')
+      if (fighter === 'Faust' && ['NiceShot', 'Hikimodoshi'].includes(state)) notation = notation.replaceAll('~', ' ')
       assert.equal(input, notation, state)
       if (reviewed[fighter]?.includes(state)) {
-        assert(move.flags.includes(state === 'Kuebiko' ? 'nonattack' : 'inferred'), state)
-        assert.equal(move.category, state === 'UNI_ULT00_MDBuster' ? 'super' : 'special', state)
-        assert.equal(move.name.replace(' (from Pull Back)', ''), name, state)
+        const utility = ['PhysicalLaw', 'Draw_or_Discard', 'Draw_or_Discard_air', 'Hikimodoshi',
+          'IrukasanJump', 'USG_Special_04', 'USG_Special_08'].includes(state)
+        const superMove = ['UNI_ULT00_MDBuster', 'ABA_ULT2', 'KillMachine_Land'].includes(state)
+        assert(move.flags.includes(utility || state === 'Kuebiko' ? 'nonattack' : 'inferred'), state)
+        assert.equal(move.category, utility ? 'other' : superMove ? 'super' : 'special', state)
+        const expected = move.name.replace(' (from Pull Back)', '').replace(' (2nd)', '')
+          .replace('Mr. Dolphin Split', 'Split').replace('Chant (Synthesize)?', 'Chant (Synthesize)')
+          .replace('Draw/Discard', state.endsWith('_air') ? 'Air Draw or Discard' : 'Draw or Discard')
+        assert.equal(expected, name, state)
         kind = 'observed'
       } else {
         kind = evidence(code, state, move, effects)
@@ -259,10 +307,11 @@ for (const [id, fighter] of fighters.entries()) {
 }
 assert.equal(totals.hint, inferred.length)
 assert.equal(counts.observed, Object.values(reviewed).flat().length)
+assert.equal(counts.retail, Object.keys(retail).length)
 assert.equal(counts.followUp, Object.keys(followUps).length)
 console.log(rows.length, 'character states', counts)
 console.log(totals.hint + totals.additional + totals.nonmove, 'other Lab states', totals)
 console.log('Hints are tentative labels. Additional states need review. Nonmove covers execution phases and nonattack utility states. All three are excluded from move counts.')
 console.log('Corroborated means an inferred Lab input has a matching move declaration in Strive Plus. Modified scripts alone cannot establish retail behavior.')
-console.log('Observed and followUp use manually reviewed retail transitions and inputs with Dustloop command checks. Counts describe state mappings, not hits.')
+console.log('Observed, retail and followUp use manually reviewed retail transitions and inputs with Dustloop command checks. Counts describe state mappings, not hits.')
 console.log('This audit checks reference data only. It cannot reproduce gameplay evidence or promote states.')

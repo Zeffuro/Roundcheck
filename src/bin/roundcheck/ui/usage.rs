@@ -240,7 +240,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
     let slot = app.slots.get(app.selected);
     let log = app.log.as_ref().filter(|_| source != Source::Replay);
     let title = match source {
-        Source::Replay => "Input attempts",
+        Source::Replay => "Attempts",
         Source::Observed => "Moves used",
         Source::Actions => "Log actions",
         Source::Buttons => "Log buttons",
@@ -326,7 +326,7 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
             "Inputs show attempts. Execution is unconfirmed. Shares include all attack presses. Simultaneous buttons count once."
         }
         Source::Actions => {
-            "Includes movement and defense. Hover for possible move names. Inferred labels are excluded from Moves."
+            "Hover to see move names and animation phases. Only confirmed moves count in Moves."
         }
         Source::Buttons => {
             "Counts new attack buttons in this log. Simultaneous buttons count once. Missing samples can affect totals."
@@ -512,6 +512,9 @@ pub(super) fn paint(app: &mut App, c: &mut Canvas) {
                         let name = log::moves::label(character, &label).or_else(|| {
                             log::moves::hint(character, &label)
                                 .map(|name| format!("Possible {name}    Unconfirmed"))
+                                .or_else(|| {
+                                    log::moves::context(character, &label).map(str::to_owned)
+                                })
                         });
                         format!(
                             "Round {}    Frame {}    {label}    {}",
@@ -611,23 +614,11 @@ pub(super) fn row_label(row: &UsageRow, unmatched: bool) -> String {
             .join(" + ");
         return format!("{keys}    {names}");
     }
-    let names = row
-        .candidates
+    row.candidates
         .iter()
-        .map(|m| {
-            if m.name.is_empty() || m.name == m.command {
-                m.command.clone()
-            } else {
-                format!("{}  {}", m.command, m.name)
-            }
-        })
+        .map(ToString::to_string)
         .collect::<Vec<_>>()
-        .join("   or   ");
-    if row.candidates.len() > 1 {
-        format!("{} choices    {names}", row.candidates.len())
-    } else {
-        names
-    }
+        .join("   or   ")
 }
 
 pub(super) fn jump_frame(frames: &[u32], current: u32) -> u32 {

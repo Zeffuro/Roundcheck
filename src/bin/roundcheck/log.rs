@@ -13,6 +13,8 @@ const MAX_SAMPLES: usize = 100_000;
 #[derive(Debug, Default, Serialize)]
 pub struct Log {
     #[serde(skip)]
+    pub capture: Option<[u8; 32]>,
+    #[serde(skip)]
     pub coverage: Option<[Coverage; 2]>,
     #[serde(skip)]
     pub source: &'static str,

@@ -57,6 +57,10 @@ fn overdrive(action: &str) -> Option<Kind> {
     match action {
         "DragonInstall" => Some(Kind::Install),
         "ABA_ULT1"
+        | "ABA_ULT2"
+        | "LoopTheLoop"
+        | "KillMachine_Land"
+        | "SugoiNaNaNaNanigaDerukana"
         | "KachoFugetsu"
         | "Sai"
         | "ASK_Ultimate1"
