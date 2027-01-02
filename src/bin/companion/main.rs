@@ -18,6 +18,9 @@ macro_rules! eprintln {
 mod batch;
 mod frames;
 #[cfg(windows)]
+#[path = "../shared/message_timer.rs"]
+mod message_timer;
+#[cfg(windows)]
 #[path = "retail/video/quality.rs"]
 mod quality;
 mod queue;

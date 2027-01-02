@@ -11,6 +11,9 @@ mod log;
 #[cfg(windows)]
 mod matching;
 #[cfg(windows)]
+#[path = "../shared/message_timer.rs"]
+mod message_timer;
+#[cfg(windows)]
 mod model;
 #[cfg(windows)]
 mod move_data;

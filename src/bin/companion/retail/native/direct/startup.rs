@@ -1,4 +1,5 @@
 use super::{Result, Window, placement};
+use crate::message_timer::MessageTimer;
 use crate::retail::{Handle, target::belongs_to_game};
 use std::{
     io,
@@ -14,8 +15,7 @@ use windows_sys::Win32::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         WindowsAndMessaging::{
             DispatchMessageW, EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, EnumWindows, GA_ROOT,
-            GetAncestor, MSG, MsgWaitForMultipleObjects, OBJID_WINDOW, PM_REMOVE, PeekMessageW,
-            QS_ALLINPUT, WINEVENT_OUTOFCONTEXT,
+            GetAncestor, MSG, OBJID_WINDOW, PM_REMOVE, PeekMessageW, WINEVENT_OUTOFCONTEXT,
         },
     },
 };
@@ -26,6 +26,7 @@ pub(super) struct Startup {
     pid: u32,
     _process: Handle,
     created: HWINEVENTHOOK,
+    timer: MessageTimer,
     clipped: Vec<HWND>,
     last_clock: Option<[u32; 2]>,
     stable_since: Option<Instant>,
@@ -61,6 +62,7 @@ impl Startup {
         Self {
             pid,
             created,
+            timer: MessageTimer::new(),
             _process: process,
             clipped: Vec::new(),
             last_clock: None,
@@ -72,8 +74,11 @@ impl Startup {
     pub fn wait(&self) {
         unsafe {
             let mut msg = MSG::default();
-            let timeout = if self.clipped.is_empty() { 1 } else { 10 };
-            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, timeout, QS_ALLINPUT);
+            if self.clipped.is_empty() {
+                self.timer.wait(Duration::from_micros(500));
+            } else {
+                self.timer.wait(Duration::from_millis(10));
+            }
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 DispatchMessageW(&msg);
             }
@@ -89,26 +94,22 @@ impl Startup {
         if !new_window.is_null() {
             self.clip(new_window)?;
         }
-        struct Search {
-            pid: u32,
-            windows: Vec<HWND>,
+        struct Search<'a> {
+            startup: &'a mut Startup,
+            result: Result<()>,
         }
         unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> i32 {
-            let search = unsafe { &mut *(data as *mut Search) };
-            if belongs_to_game(hwnd, search.pid) {
-                search.windows.push(hwnd);
-            }
-            1
+            let search = unsafe { &mut *(data as *mut Search<'_>) };
+            search.result = search.startup.clip(hwnd);
+            i32::from(search.result.is_ok())
         }
         let mut search = Search {
-            pid: self.pid,
-            windows: Vec::new(),
+            startup: self,
+            result: Ok(()),
         };
         if unsafe { EnumWindows(Some(visit), std::ptr::addr_of_mut!(search) as LPARAM) } == 0 {
+            search.result?;
             return Err(io::Error::last_os_error().into());
-        }
-        for hwnd in search.windows {
-            self.clip(hwnd)?;
         }
         Ok(())
     }

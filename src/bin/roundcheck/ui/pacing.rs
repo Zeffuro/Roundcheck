@@ -1,27 +1,12 @@
 use super::*;
-use std::{
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    ptr::null,
-    time::{Duration, Instant},
-};
-use windows_sys::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer,
-    TIMER_ALL_ACCESS,
-};
+use crate::message_timer::MessageTimer;
+use std::time::Instant;
 
-pub(crate) struct Pacer(Option<OwnedHandle>);
+pub(crate) struct Pacer(MessageTimer);
 
 impl Pacer {
     pub(crate) fn new() -> Self {
-        let handle = unsafe {
-            CreateWaitableTimerExW(
-                null(),
-                null(),
-                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                TIMER_ALL_ACCESS,
-            )
-        };
-        Self((!handle.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(handle) }))
+        Self(MessageTimer::new())
     }
 
     pub(crate) fn next(&self, hwnd: HWND, msg: &mut MSG) -> i32 {
@@ -45,31 +30,8 @@ impl Pacer {
                 return i32::from(msg.message != WM_QUIT);
             }
             if !delay.is_zero() {
-                self.wait(delay);
+                self.0.wait(delay);
             }
-        }
-    }
-
-    fn wait(&self, delay: Duration) {
-        // Wait for input or a single video deadline without changing the system timer resolution.
-        let timeout = delay.as_millis() as u32 + 1;
-        unsafe {
-            if let Some(timer) = &self.0 {
-                let handle = timer.as_raw_handle();
-                let due = -(delay.as_nanos().div_ceil(100) as i64);
-                if SetWaitableTimer(handle, &due, 0, None, null(), 0) != 0
-                    && MsgWaitForMultipleObjectsEx(
-                        1,
-                        &handle,
-                        timeout + 16,
-                        QS_ALLINPUT,
-                        MWMO_INPUTAVAILABLE,
-                    ) != WAIT_FAILED
-                {
-                    return;
-                }
-            }
-            MsgWaitForMultipleObjectsEx(0, null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     }
 }
@@ -86,6 +48,6 @@ fn advance(a: &mut App, hwnd: HWND) {
         view::editor(a, hwnd);
     }
     unsafe {
-        InvalidateRect(hwnd, null(), 0);
+        InvalidateRect(hwnd, std::ptr::null(), 0);
     }
 }
