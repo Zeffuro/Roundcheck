@@ -233,6 +233,7 @@ fn main() -> Result<(), String> {
         }
         thread::sleep(Duration::from_millis(50));
     };
+    println!("Offline startup process {pid}");
     let _placement = placement::Guard::watch(pid);
     let startup = Instant::now();
     while startup.elapsed() < Duration::from_secs(3) {

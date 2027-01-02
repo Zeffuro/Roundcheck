@@ -140,7 +140,7 @@ pub(super) fn publish_video(output: &std::path::Path, destination: &std::path::P
 fn record(
     q: &queue::Queue,
     slot: &queue::Slot,
-    game: &Game,
+    (game, mut startup): (&Game, Option<direct::Playback<'_>>),
     battle: (usize, usize),
     reference: &Reference,
     timeout: Duration,
@@ -166,11 +166,23 @@ fn record(
     let mut recorder = options
         .recording
         .as_ref()
-        .map(|plan| plan.start(game, &dir, options.game_audio))
+        .map(|plan| {
+            plan.start(
+                game,
+                &dir,
+                options.game_audio,
+                startup.as_ref().map(|s| s.window),
+            )
+        })
         .transpose()?;
     let mut timeline = overlay::Timeline::new(options.style);
     let result = capture::diagnose(
-        game,
+        (game, |clock| {
+            if let Some(session) = &mut startup {
+                session.launcher.advance(session.window, clock)?;
+            }
+            Ok(())
+        }),
         battle,
         &dir,
         reference.frames,
@@ -267,7 +279,7 @@ pub fn identify(q: &queue::Queue, timeout: Duration) -> Result<()> {
     record(
         q,
         slot,
-        &game,
+        (&game, None),
         battle,
         &reference,
         timeout,
@@ -312,7 +324,7 @@ pub fn play(
         progress::stage("No complete log found. Starting a fresh observation.");
     }
     progress::stage("Checking the Strive build.");
-    Game::verified_path()?;
+    let path = Game::verified_path()?;
     pad::check()?;
     let start = Instant::now();
     progress::stage("Connecting to Strive. Waiting for the game window.");
@@ -321,8 +333,9 @@ pub fn play(
         .recording
         .as_ref()
         .map_or(0, video::Prepared::height);
-    let (game, _launcher) = if options.direct {
-        let (game, launcher) = direct::start(slot, timeout, options.game_audio, height == 1080)?;
+    let (game, mut launcher) = if options.direct {
+        let (game, launcher) =
+            direct::start(slot, &path, timeout, options.game_audio, height == 1080)?;
         (game, Some(launcher))
     } else {
         let game = Game::start(true, timeout, !automatic, options.game_audio, height)?;
@@ -338,7 +351,7 @@ pub fn play(
             return record(
                 q,
                 slot,
-                &game,
+                (&game, None),
                 battle,
                 &reference,
                 timeout.saturating_sub(start.elapsed()),
@@ -363,6 +376,9 @@ pub fn play(
     let mut unmatched = false;
     while start.elapsed() < timeout {
         pad::check()?;
+        if let Some(launcher) = &mut launcher {
+            launcher.protect()?;
+        }
         if options.direct && wait.elapsed() > Duration::from_secs(90) {
             return Err("The offline replay failed to load. Check its battle version and close Strive before retrying.".into());
         }
@@ -379,10 +395,14 @@ pub fn play(
                     .direct
                     .then(|| super::target::Window::find(&game))
                     .transpose()?;
+                let startup = launcher
+                    .as_mut()
+                    .zip(owned.as_ref())
+                    .map(|(launcher, window)| direct::Playback { launcher, window });
                 let result = record(
                     q,
                     slot,
-                    &game,
+                    (&game, startup),
                     battle,
                     &reference,
                     timeout.saturating_sub(start.elapsed()),

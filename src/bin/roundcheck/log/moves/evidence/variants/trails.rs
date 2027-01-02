@@ -38,7 +38,6 @@ fn input_pattern(family: &Family, keys: &[u16]) -> Option<String> {
         return None;
     }
     if let Family::Press(["4D", "6D"]) = family {
-        const DUST: u16 = 0x100;
         let direction_and_dust = 15 | DUST;
         let last = *keys.last()?;
         if !matches!(last & 15, 4 | 6) || last & DUST == 0 || last & !(15 | ATTACKS | DASH) != 0 {
@@ -135,6 +134,83 @@ pub(super) fn pattern(
     input_pattern(family, &history(log, ticks, index))
 }
 
+pub(super) fn double_down(
+    log: &Log,
+    seat: usize,
+    family: &Family,
+    ticks: &[Tick<'_>],
+    index: usize,
+) -> Option<String> {
+    let keys = history(log, ticks, index);
+    input_pattern(family, &keys)?;
+    let (&press, before) = keys.split_last()?;
+    let mut path = before.to_vec();
+    path.dedup();
+    if path != [5, 2, 5, 2] {
+        return None;
+    }
+    let down = index - before.len() + before.iter().position(|&key| key == 2)?;
+    log.samples[ticks[down].index..ticks[index].index]
+        .iter()
+        .all(|s| crate::log::guard::movement(&s.action[seat]))
+        .then(|| Notation::Numpad.describe(press))
+}
+
+pub(super) fn draw_after_movement(
+    log: &Log,
+    seat: usize,
+    family: &Family,
+    ticks: &[Tick<'_>],
+    index: usize,
+) -> Option<String> {
+    let keys = history(log, ticks, index);
+    input_pattern(family, &keys)?;
+    let (&press, before) = keys.split_last()?;
+    let rows = &log.samples[ticks[index - before.len()].index..ticks[index].index];
+    (before.iter().all(|key| key & !15 == 0)
+        && rows
+            .iter()
+            .all(|s| crate::log::guard::movement(&s.action[seat])))
+    .then(|| Notation::Numpad.describe(press))
+}
+
+pub(super) fn earlier_chant<'a>(
+    log: &Log,
+    family: &Family,
+    ticks: &[Tick<'_>],
+    index: usize,
+    details: &mut Details<'a>,
+) -> Option<Evidence<'a>> {
+    let keys = history(log, ticks, index);
+    input_pattern(family, &keys)?;
+    let end = keys.len() - 1;
+    let prior = &ticks[index - end..index];
+    let normal = prior.first()?.action?;
+    if !matches!(normal, "NmlAtk2C" | "NmlAtk2D")
+        || prior.iter().any(|tick| tick.action != Some(normal))
+        || keys[0] != 2
+        || keys[end] & !15 != 0
+    {
+        return None;
+    }
+    let mut path: Vec<_> = keys.iter().map(|key| key & 15).collect();
+    path.dedup();
+    if !matches!(path.as_slice(), [2, 3, 6] | [2, 3, 6, 5]) {
+        return None;
+    }
+    let press = keys.iter().position(|key| key & ATTACKS != 0)?;
+    let matched = keys.iter().position(|key| key & 15 == 6)?;
+    if end - press <= BUFFER || press >= matched {
+        return None;
+    }
+    details.offsets = Some(vec![end - press]);
+    details.matched_offset = Some(end - matched);
+    Some(Evidence::Edge(
+        Notation::Numpad.describe(keys[press]),
+        Notation::Numpad.describe(keys[matched]),
+    ))
+}
+
 fn describe(evidence: &Evidence, details: &Details, id: Option<u8>) -> String {
     match evidence {
         Evidence::Previous { name, shared, .. } => {
@@ -145,6 +221,7 @@ fn describe(evidence: &Evidence, details: &Details, id: Option<u8>) -> String {
                 format!("After {command}")
             }
         }
+        Evidence::DoubleDown(key) => format!("Two down taps into {key}"),
         Evidence::Input(key) => format!("Fresh {key} at start"),
         Evidence::Diagonal(a, b) => format!("Held {a} into {b}"),
         Evidence::Edge(a, b) => {

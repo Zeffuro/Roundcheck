@@ -104,6 +104,33 @@ fn scan(root: &Path) -> Index {
     index
 }
 
+fn timing_rank(log: &log::Log, meta: &serde_json::Value) -> u8 {
+    let Some(timing) = log
+        .samples
+        .first()
+        .and_then(|s| s.observed.as_ref()?.timing)
+    else {
+        return 0;
+    };
+    let Some(coverage) = &log.coverage else {
+        return 0;
+    };
+    if meta["observationFinished"] != true
+        || log.characters.is_none()
+        || !meta["battleVersion"].is_number()
+    {
+        return 0;
+    }
+    for (i, seat) in coverage.iter().enumerate() {
+        let frames = meta["frames"][i].as_u64().unwrap_or_default();
+        let uncertain = u64::from(seat.missing) + u64::from(seat.conflicts);
+        if frames == 0 || seat.different != 0 || uncertain * 1000 > frames {
+            return 0;
+        }
+    }
+    1 + u8::from(timing.iter().all(|t| t.cancel.is_some()))
+}
+
 fn rank(id: &str, paths: &mut Vec<PathBuf>) {
     let mut ranked = Vec::new();
     for path in paths.drain(..) {
@@ -126,10 +153,16 @@ fn rank(id: &str, paths: &mut Vec<PathBuf>) {
             && meta["battleVersion"].is_number()
             && meta["characters"].is_array();
         let time = path.metadata().and_then(|m| m.modified()).ok();
-        ranked.push((complete, std::cmp::Reverse(missing), time, path));
+        ranked.push((
+            timing_rank(&log, &meta),
+            complete,
+            std::cmp::Reverse(missing),
+            time,
+            path,
+        ));
     }
     ranked.sort_unstable_by(|a, b| b.cmp(a));
-    paths.extend(ranked.into_iter().map(|(_, _, _, path)| path));
+    paths.extend(ranked.into_iter().map(|(_, _, _, _, path)| path));
 }
 
 fn find(id: &str, paths: &[PathBuf]) -> Option<(PathBuf, log::Log)> {
@@ -376,6 +409,31 @@ mod tests {
         assert!(paths[&id][0].ends_with("complete/observed.csv"));
         std::fs::remove_dir_all(base).unwrap();
     }
+    #[test]
+    fn prefer_verified_timing_over_legacy_only_with_reliable_coverage() {
+        use roundcheck::strive::{CANCEL_COLUMNS, TIMING_COLUMNS};
+        let (header, row) = CSV.trim_end().split_once('\n').unwrap();
+        let csv = format!(
+            "{header},p1_hp,p2_hp,p1_bbs,p2_bbs{TIMING_COLUMNS}{CANCEL_COLUMNS}\n{row},400,400,NmlAtk5A,CmnActStand,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0\n"
+        );
+        let mut timed = log::parse(csv.as_bytes(), true).unwrap();
+        let meta =
+            serde_json::json!({"frames":[5616,5616],"observationFinished":true,"battleVersion":41});
+        timed.characters = Some([5, 1]);
+        timed.coverage = Some([0, 1].map(|_| log::Coverage {
+            different: 0,
+            missing: 3,
+            conflicts: 2,
+        }));
+        assert_eq!(timing_rank(&timed, &meta), 2);
+        assert_eq!(timing_rank(&timed, &serde_json::json!({})), 0);
+        timed.coverage.as_mut().unwrap()[0].different = 1;
+        assert_eq!(timing_rank(&timed, &meta), 0);
+        timed.coverage.as_mut().unwrap()[0].different = 0;
+        timed.coverage.as_mut().unwrap()[1].missing += 1;
+        assert_eq!(timing_rank(&timed, &meta), 0);
+    }
+
     #[test]
     fn modified_csv_and_reused_slots_do_not_pair() {
         let root = std::env::temp_dir().join(format!("roundcheck-pair-{}", std::process::id()));

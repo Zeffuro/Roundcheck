@@ -12,9 +12,13 @@ use windows_sys::Win32::{
 pub struct Window(pub(super) HWND);
 
 fn matches_game(window: HWND, pid: u32) -> bool {
+    belongs_to_game(window, pid) && unsafe { IsWindowVisible(window) } != 0
+}
+
+pub(super) fn belongs_to_game(window: HWND, pid: u32) -> bool {
     let mut owner = 0;
     unsafe { GetWindowThreadProcessId(window, &mut owner) };
-    if pid == 0 || owner != pid || unsafe { IsWindowVisible(window) } == 0 {
+    if pid == 0 || owner != pid {
         return false;
     }
     let mut buf = [0u16; 64];

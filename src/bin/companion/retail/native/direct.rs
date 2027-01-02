@@ -13,7 +13,33 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
 };
 
-pub(super) struct Launcher(Child);
+mod startup;
+use startup::Startup;
+
+pub(super) struct Playback<'a> {
+    pub launcher: &'a mut Launcher,
+    pub window: &'a Window,
+}
+
+pub(super) struct Launcher(Child, Option<Startup>);
+
+impl Launcher {
+    pub(super) fn protect(&mut self) -> Result<()> {
+        if let Some(startup) = &mut self.1 {
+            startup.poll()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn advance(&mut self, window: &Window, clock: [u32; 2]) -> Result<()> {
+        if let Some(startup) = &mut self.1
+            && startup.advance(window, clock)?
+        {
+            self.1 = None;
+        }
+        Ok(())
+    }
+}
 
 impl Drop for Launcher {
     fn drop(&mut self) {
@@ -32,6 +58,7 @@ impl Drop for Launcher {
 
 pub(super) fn start(
     slot: &queue::Slot,
+    path: &std::path::Path,
     timeout: Duration,
     game_audio: bool,
     full_hd: bool,
@@ -58,7 +85,12 @@ pub(super) fn start(
         .args(game_audio.then_some("--game-audio"))
         .args(full_hd.then_some("--full-hd"))
         .current_dir(dir);
-    let (pid, launcher) = launch(&mut command, timeout)?;
+    let (pid, launcher) = launch(&mut command, timeout, |pid| {
+        if game_pid()? != Some(pid) {
+            return Err("Unexpected direct startup process.".into());
+        }
+        Game::open_process(pid, path)
+    })?;
     let game = Game::attach()?;
     pad::check()?;
     if unsafe { windows_sys::Win32::System::Threading::GetProcessId(game.handle.0) } != pid {
@@ -67,14 +99,18 @@ pub(super) fn start(
     Ok((game, launcher))
 }
 
-fn launch(command: &mut Command, timeout: Duration) -> Result<(u32, Launcher)> {
+fn launch(
+    command: &mut Command,
+    timeout: Duration,
+    verify: impl Fn(u32) -> Result<crate::retail::Handle>,
+) -> Result<(u32, Launcher)> {
     pad::check()?;
     let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()?;
-    let mut launcher = Launcher(child);
+    let mut launcher = Launcher(child, None);
     let stdout = launcher.0.stdout.take().ok_or("Missing launcher output")?;
     let (tx, rx) = std::sync::mpsc::channel();
     thread::Builder::new().spawn(move || {
@@ -82,11 +118,10 @@ fn launch(command: &mut Command, timeout: Duration) -> Result<(u32, Launcher)> {
             .lines()
             .map_while(std::result::Result::ok)
         {
-            if let Some(pid) = line
-                .strip_prefix("Offline replay process ")
-                .and_then(|n| n.parse::<u32>().ok())
-            {
-                let _ = tx.send(pid);
+            if let Some(pid) = line.strip_prefix("Offline startup process ") {
+                let _ = tx.send((false, pid.parse::<u32>()));
+            } else if let Some(pid) = line.strip_prefix("Offline replay process ") {
+                let _ = tx.send((true, pid.parse::<u32>()));
                 break;
             }
         }
@@ -94,9 +129,21 @@ fn launch(command: &mut Command, timeout: Duration) -> Result<(u32, Launcher)> {
     let start = Instant::now();
     loop {
         pad::check()?;
-        if let Ok(pid) = rx.try_recv() {
-            return Ok((pid, launcher));
+        if let Ok((ready, pid)) = rx.try_recv() {
+            let pid = pid?;
+            if ready {
+                let startup = launcher.1.as_ref().ok_or("Update the direct launcher alongside the companion. Missing startup notification.")?;
+                if startup.pid() != pid {
+                    return Err("Direct playback process changed.".into());
+                }
+                return Ok((pid, launcher));
+            }
+            if launcher.1.is_some() || pid == 0 {
+                return Err("Unexpected direct startup process.".into());
+            }
+            launcher.1 = Some(Startup::new(pid, verify(pid)?));
         }
+        launcher.protect()?;
         if launcher.0.try_wait()?.is_some() {
             return Err(
                 "Direct launcher failed. Check the launcher version, game build and Steam.".into(),
@@ -105,7 +152,11 @@ fn launch(command: &mut Command, timeout: Duration) -> Result<(u32, Launcher)> {
         if start.elapsed() >= timeout {
             return Err("Timed out waiting for direct playback. Strive may still be open.".into());
         }
-        thread::sleep(Duration::from_millis(25));
+        if let Some(startup) = &launcher.1 {
+            startup.wait();
+        } else {
+            thread::sleep(Duration::from_millis(25));
+        }
     }
 }
 
@@ -159,10 +210,12 @@ mod tests {
         let mut command = fixture(if ready { "ready" } else { "waiting" });
         let start = Instant::now();
         let limit = Duration::from_secs(8);
-        let result = launch(&mut command, limit);
+        let result = launch(&mut command, limit, |pid| {
+            Game::open_process(pid, &env::current_exe()?.canonicalize()?)
+        });
         let _launcher = if ready {
             let (pid, launcher) = result.unwrap();
-            assert_eq!(pid, 42);
+            assert_eq!(pid, launcher.0.id());
             eprintln!("{}", launcher.0.id());
             while pad::check().is_ok() {
                 assert!(start.elapsed() < limit);
@@ -188,8 +241,13 @@ mod tests {
                 thread::sleep(Duration::from_secs(15));
             }
             Ok("ready") => {
-                println!("\nOffline replay process 42");
+                println!("\nOffline startup process {}", process::id());
+                println!("Offline replay process {}", process::id());
                 thread::sleep(Duration::from_secs(15));
+            }
+            Ok("legacy") => {
+                println!("Offline replay process 42");
+                thread::sleep(Duration::from_secs(8));
             }
             Ok(role) => {
                 companion(role == "after");
@@ -197,6 +255,18 @@ mod tests {
                 process::exit(0);
             }
             Err(_) => {
+                let legacy = launch(
+                    &mut fixture("legacy"),
+                    Duration::from_secs(8),
+                    |_| unreachable!(),
+                );
+                assert!(
+                    legacy
+                        .err()
+                        .unwrap()
+                        .to_string()
+                        .contains("startup notification")
+                );
                 for phase in ["before", "after"] {
                     let mut owner = fixture(phase)
                         .env("ROUNDCHECK_PARENT_PIPE", "1")

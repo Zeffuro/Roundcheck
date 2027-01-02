@@ -242,7 +242,7 @@ impl Diagnostic {
 }
 
 pub(super) fn diagnose(
-    game: &Game,
+    (game, mut on_tick): (&Game, impl FnMut([u32; 2]) -> Result<()>),
     battle: (usize, usize),
     dir: &Path,
     total: [u32; 2],
@@ -263,6 +263,7 @@ pub(super) fn diagnose(
         let step = game.sample(battle)?;
         if let Some(step) = step {
             timeline.observe(step);
+            on_tick(step.clock)?;
         }
         Ok(step)
     };

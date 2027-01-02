@@ -282,9 +282,20 @@ impl Prepared {
         Session::launch(cmd)?.complete()
     }
 
-    pub(super) fn start(&self, game: &Game, dir: &Path, game_audio: bool) -> Result<Recorder> {
+    pub(super) fn start(
+        &self,
+        game: &Game,
+        dir: &Path,
+        game_audio: bool,
+        direct: Option<&Window>,
+    ) -> Result<Recorder> {
         pad::check()?;
         let window = Window::find(game)?;
+        if let Some(expected) = direct
+            && (window.0 != expected.0 || !super::placement::offscreen(&window)?)
+        {
+            return Err("The offline replay window moved before recording.".into());
+        }
         let source = window_source(window.0 as usize, self.format)?;
         let mut recorder = self.record(dir, &source, window)?;
         if game_audio {

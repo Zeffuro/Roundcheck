@@ -5,13 +5,18 @@ fn clock(s: &Sample) -> Option<u32> {
     Some(s.observed.as_ref()?.clocks[0])
 }
 
-fn agrees(a: &Sample, b: &Sample) -> bool {
+fn agrees(a: &Sample, b: &Sample, locked_defender: Option<usize>) -> bool {
     let (Some(x), Some(y)) = (&a.observed, &b.observed) else {
         return false;
     };
     let status = |o: &crate::log::retail::State| {
-        o.timing
-            .map(|ts| ts.map(|t| (t.hitstop, t.blockstun, t.normals())))
+        o.timing.map(|ts| {
+            [0, 1].map(|i| {
+                let t = ts[i];
+                let hitstop = (locked_defender != Some(i)).then_some(t.hitstop);
+                (hitstop, t.blockstun, t.normals())
+            })
+        })
     };
     a.round == b.round
         && a.action == b.action
@@ -20,6 +25,16 @@ fn agrees(a: &Sample, b: &Sample) -> bool {
         && x.clocks == y.clocks
         && x.y.map(|v| v == 0) == y.y.map(|v| v == 0)
         && status(x) == status(y)
+}
+
+fn consistent(group: &[Sample], locked_defender: Option<usize>) -> bool {
+    let last = &group[group.len() - 1];
+    last.observed
+        .as_ref()
+        .is_some_and(|o| o.clocks == [last.frame; 2])
+        && group
+            .iter()
+            .all(|s| last.frame.abs_diff(s.frame) <= 1 && agrees(s, last, locked_defender))
 }
 
 // Input cursors sometimes advance before game_frame. Keep the aligned reading only
@@ -31,14 +46,7 @@ pub(super) fn aligned(log: &Log, drops: &mut [[u16; 2]]) -> (Vec<usize>, Vec<boo
     for group in log.samples.chunk_by(|a, b| clock(a) == clock(b)) {
         let i = start + group.len() - 1;
         points.push(i);
-        let last = &log.samples[i];
-        clean[i] = last
-            .observed
-            .as_ref()
-            .is_some_and(|o| o.clocks == [last.frame; 2])
-            && group
-                .iter()
-                .all(|s| last.frame.abs_diff(s.frame) <= 1 && agrees(s, last));
+        clean[i] = consistent(group, None);
         for j in start..i {
             let earlier = std::mem::take(&mut drops[j]);
             for (amount, extra) in drops[i].iter_mut().zip(earlier) {
@@ -74,15 +82,25 @@ pub(super) fn normals(
         let i = *points.get(n)?;
         let s = &log.samples[i];
         let o = s.observed.as_ref()?;
-        if !clean[i]
-            || s.round != base.round
+        let timing = o.timing?;
+        if !clean[i] {
+            // Hitstop can start partway through a guard tick while neither player can act.
+            if n >= index || timing[def].blockstun <= 1 || timing.iter().any(|t| t.normals()) {
+                return None;
+            }
+            let start = if n == 0 { 0 } else { points[n - 1] + 1 };
+            if !consistent(&log.samples[start..=i], Some(def)) {
+                return None;
+            }
+        }
+        if s.round != base.round
             || s.hp != base.hp
             || o.y != [0, 0]
             || s.frame.abs_diff(last) as usize != n.abs_diff(index)
         {
             return None;
         }
-        Some((s, o.timing?))
+        Some((s, timing))
     };
     let (end, p) = tick(index + 1)?;
     if !ending(&end.action[def])
@@ -215,6 +233,28 @@ mod tests {
             .unwrap()[1]
             .enable_flags = 4096;
         assert_eq!(result(&log), Some([13, 12]));
+    }
+
+    #[test]
+    fn hitstop_can_change_during_locked_blockstun_only() {
+        for case in 0..6 {
+            let mut log = example();
+            let index = if case == 4 { 3 } else { 1 };
+            let mut earlier = example().samples.remove(index);
+            earlier.frame -= 1;
+            let state = earlier.observed.as_mut().unwrap();
+            let t = state.timing.as_mut().unwrap();
+            t[0].hitstop = 6;
+            match case {
+                0 | 4 => (),
+                1 => t[1].hitstop = 1,
+                2 => t[0].blockstun += 1,
+                3 => t[1].enable_flags = 4096,
+                _ => state.clocks[1] += 1,
+            }
+            log.samples.insert(index, earlier);
+            assert_eq!(result(&log), (case == 0).then_some([13, 15]), "case {case}");
+        }
     }
 
     #[test]

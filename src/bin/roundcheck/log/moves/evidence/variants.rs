@@ -9,10 +9,14 @@ use std::collections::BTreeMap;
 pub(super) const BASIS: &str = concat!(
     "Variant groups partition selected recognized families. Previous state means an adjacent observed route. ",
     "Shared clock route means one ordered change from the preceding move to the family within the previous clock. ",
+    "An ordered dash to dash stop can precede a shared-clock 4D+Dash throw press. ",
     "transitionSampleIndex marks the first such family sample when it precedes the counted start. ",
     "Start input means a single fresh, facing-relative press on the start tick. ",
+    "For Jam, a fresh neutral button on release after two down taps during uninterrupted movement is marked doubleDown. ",
+    "A fresh Draw press can follow a movement-only clock with a complete 214 motion. ",
     "Diagonal press means a fresh press on the diagonal of an observed quarter circle, held for up to three ticks before reaching horizontal at the start. ",
     "Button edge means one fresh attack at the start or in the preceding eight ticks with stable facing. ",
+    "Grounded Chant also accepts one earlier press in a complete 236 motion during uninterrupted 2S or 2H within the 16-tick trail. ",
     "matchedInput is the first compatible direction and button during that press, including Dash if held. ",
     "freshPressOffsets and matchedInputOffset count ticks back from the counted start. previousClockStates lists up to four successive states on a mixed clock. ",
     "observedPattern is a separate input-only clue in an unresolved example. A full motion, two down taps or a held directional Dust chord can coexist with an intervening move. ",
@@ -22,6 +26,7 @@ pub(super) const BASIS: &str = concat!(
 pub(super) const MAX_EXAMPLES: usize = 16;
 const BUFFER: usize = 8;
 const ATTACKS: u16 = 0x1f0;
+const DUST: u16 = 0x100;
 const DASH: u16 = 0x400;
 
 enum Family {
@@ -62,6 +67,7 @@ enum Evidence<'a> {
         shared: bool,
     },
     Input(String),
+    DoubleDown(String),
     Diagonal(String, String),
     Edge(String, String),
     Unresolved(&'static str),
@@ -88,9 +94,20 @@ fn shared_transition(log: &Log, seat: usize, ticks: &[Tick<'_>], index: usize) -
     let prior = &ticks[index.checked_sub(2)?];
     let previous = &ticks[index - 1];
     let start = &ticks[index];
-    let parent = prior.action?;
     let state = start.action?;
+    let parent = previous.sample.action[seat].as_str();
     if prior.clock == 0 || prior.conflict || parent == state || !connected(log, prior, previous) {
+        return None;
+    }
+    let dash_stop = state == "NmlAtkThrow"
+        && parent == "CmnActFDashStop"
+        && prior.input() == Some(4 | DASH)
+        && previous.input() == Some(4 | DASH | DUST)
+        && log.samples[prior.index..previous.index]
+            .chunk_by(|a, b| a.action[seat] == b.action[seat])
+            .map(|run| run[0].action[seat].as_str())
+            .eq(["CmnActFDash", "CmnActFDashStop"]);
+    if prior.action != Some(parent) && !dash_stop {
         return None;
     }
     let rows = &log.samples[previous.index..start.index];
@@ -239,6 +256,11 @@ fn identify<'a>(
     if previous.action.is_none() {
         details.transition = shared_transition(log, seat, ticks, index);
         if details.transition.is_none() {
+            if start.action == Some("Draw_or_Discard")
+                && let Some(input) = trails::draw_after_movement(log, seat, family, ticks, index)
+            {
+                return Evidence::Input(input);
+            }
             return Evidence::Unresolved("Conflicting observations");
         }
     }
@@ -272,6 +294,18 @@ fn identify<'a>(
                 {
                     return Evidence::Diagonal(press, relative);
                 }
+            }
+            if start.action == Some("USG_Special_04")
+                && details.transition.is_none()
+                && let Some(input) = trails::double_down(log, seat, family, ticks, index)
+            {
+                return Evidence::DoubleDown(input);
+            }
+            if start.action == Some("Magic")
+                && details.transition.is_none()
+                && let Some(edge) = trails::earlier_chant(log, family, ticks, index, details)
+            {
+                return edge;
             }
             button_edge(log, seat, allowed, ticks, index, details)
         }
@@ -376,6 +410,10 @@ pub(super) fn groups(
                 }
                 Evidence::Input(input) => {
                     group["basis"] = json!("startInput");
+                    group["startInput"] = json!(input);
+                }
+                Evidence::DoubleDown(input) => {
+                    group["basis"] = json!("doubleDown");
                     group["startInput"] = json!(input);
                 }
                 Evidence::Diagonal(press, input) => {
