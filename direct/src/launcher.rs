@@ -209,6 +209,7 @@ fn main() -> Result<(), String> {
     let steam =
         PathBuf::from(env::var_os("ProgramFiles(x86)").ok_or("Steam directory unavailable")?)
             .join(r"Steam\steam.exe");
+    let (x, y) = placement::initial_position();
     std::process::Command::new(steam)
         .args([
             "-applaunch",
@@ -217,10 +218,9 @@ fn main() -> Result<(), String> {
             if full_hd { "-ResX=1920" } else { "-ResX=1280" },
             if full_hd { "-ResY=1080" } else { "-ResY=720" },
             "-nosplash",
-            "-WinY=0",
         ])
         .args((!game_audio).then_some("-nosound"))
-        .arg(format!("-WinX={}", desktop_right() + 64))
+        .args([format!("-WinX={x}"), format!("-WinY={y}")])
         .spawn()
         .map_err(|e| e.to_string())?;
     let started = Instant::now();

@@ -7,14 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM},
+    Foundation::HWND,
     Graphics::Gdi::{
         CreateRectRgn, DeleteObject, GetWindowRgn, NULLREGION, RGN_ERROR, SetWindowRgn,
     },
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
         WindowsAndMessaging::{
-            DispatchMessageW, EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, EnumWindows, GA_ROOT,
+            DispatchMessageW, EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, FindWindowExW, GA_ROOT,
             GetAncestor, MSG, OBJID_WINDOW, PM_REMOVE, PeekMessageW, WINEVENT_OUTOFCONTEXT,
         },
     },
@@ -94,24 +94,23 @@ impl Startup {
         if !new_window.is_null() {
             self.clip(new_window)?;
         }
-        struct Search<'a> {
-            startup: &'a mut Startup,
-            result: Result<()>,
+        // Search by class so unrelated desktop windows cannot delay the first clip.
+        let mut previous = null_mut();
+        loop {
+            let hwnd = unsafe {
+                FindWindowExW(
+                    null_mut(),
+                    previous,
+                    windows_sys::w!("UnrealWindow"),
+                    std::ptr::null(),
+                )
+            };
+            if hwnd.is_null() || hwnd == previous {
+                return Ok(());
+            }
+            self.clip(hwnd)?;
+            previous = hwnd;
         }
-        unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> i32 {
-            let search = unsafe { &mut *(data as *mut Search<'_>) };
-            search.result = search.startup.clip(hwnd);
-            i32::from(search.result.is_ok())
-        }
-        let mut search = Search {
-            startup: self,
-            result: Ok(()),
-        };
-        if unsafe { EnumWindows(Some(visit), std::ptr::addr_of_mut!(search) as LPARAM) } == 0 {
-            search.result?;
-            return Err(io::Error::last_os_error().into());
-        }
-        Ok(())
     }
 
     fn clip(&mut self, hwnd: HWND) -> Result<()> {

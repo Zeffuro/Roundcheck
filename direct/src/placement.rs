@@ -1,11 +1,13 @@
 use super::desktop_right;
 use std::{
+    cell::Cell,
     ptr::null_mut,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, RECT},
@@ -15,7 +17,36 @@ use windows_sys::Win32::{
     },
 };
 
-fn position(window: HWND, pid: u32) -> Option<bool> {
+pub(super) fn initial_position() -> (i32, i32) {
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
+    let bottom =
+        unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+    launch_point(desktop_right(), bottom, |rect| unsafe {
+        !MonitorFromRect(rect, MONITOR_DEFAULTTONULL).is_null()
+    })
+}
+
+fn launch_point(right: i32, bottom: i32, intersects: impl FnOnce(&RECT) -> bool) -> (i32, i32) {
+    // Unreal can recenter positions outside the virtual desktop. Prefer a gap beyond the monitors.
+    let corner = RECT {
+        left: right - 112,
+        top: bottom - 112,
+        right,
+        bottom,
+    };
+    if !intersects(&corner) {
+        (right - 48, bottom - 48)
+    } else {
+        (right + 64, 0)
+    }
+}
+
+thread_local! {
+    static OWNER: Cell<u32> = const { Cell::new(0) };
+    static DEFERRED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+fn position(window: HWND, pid: u32, allow_hidden: bool) -> Option<bool> {
     let mut owner = 0;
     let mut class = [0; 64];
     let mut bounds = RECT::default();
@@ -36,6 +67,13 @@ fn position(window: HWND, pid: u32) -> Option<bool> {
         if GetWindowRect(window, &mut bounds) != 0 && bounds.left >= right {
             return Some(true);
         }
+        // Give the companion time to clip the window before queuing position changes.
+        if !allow_hidden && IsWindowVisible(window) == 0 {
+            if OWNER.get() == pid && DEFERRED.get().is_none() {
+                DEFERRED.set(Some(Instant::now()));
+            }
+            return Some(false);
+        }
         SetWindowPos(
             window,
             HWND_BOTTOM,
@@ -50,14 +88,19 @@ fn position(window: HWND, pid: u32) -> Option<bool> {
 }
 
 pub(super) fn move_offscreen(pid: u32) -> bool {
+    place_windows(pid, false)
+}
+
+fn place_windows(pid: u32, allow_hidden: bool) -> bool {
     struct Search {
         pid: u32,
+        allow_hidden: bool,
         found: bool,
         placed: bool,
     }
     unsafe extern "system" fn visit(window: HWND, data: LPARAM) -> i32 {
         let search = unsafe { &mut *(data as *mut Search) };
-        if let Some(ok) = position(window, search.pid) {
+        if let Some(ok) = position(window, search.pid, search.allow_hidden) {
             search.found = true;
             search.placed &= ok;
         }
@@ -65,6 +108,7 @@ pub(super) fn move_offscreen(pid: u32) -> bool {
     }
     let mut search = Search {
         pid,
+        allow_hidden,
         found: false,
         placed: true,
     };
@@ -73,8 +117,6 @@ pub(super) fn move_offscreen(pid: u32) -> bool {
     }
     search.found && search.placed
 }
-
-thread_local! { static OWNER: std::cell::Cell<u32> = const {std::cell::Cell::new(0)}; }
 
 pub(super) struct Guard {
     active: Arc<AtomicBool>,
@@ -118,6 +160,13 @@ impl Guard {
                             DispatchMessageW(&msg);
                         }
                     }
+                    if DEFERRED
+                        .get()
+                        .is_some_and(|start| start.elapsed() >= Duration::from_millis(40))
+                    {
+                        DEFERRED.set(None);
+                        place_windows(pid, true);
+                    }
                 }
                 for hook in hooks {
                     if !hook.is_null() {
@@ -156,14 +205,22 @@ unsafe extern "system" fn changed(
         return;
     }
     // A replacement window can be created before the old one leaves the window list.
-    position(window, OWNER.get());
+    position(window, OWNER.get(), false);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
     use windows_sys::{Win32::System::LibraryLoader::GetModuleHandleW, w};
+    #[test]
+    fn uses_only_clear_corners_with_room_for_window_borders() {
+        let point = |edge| launch_point(4480, 1440, |r| r.left < 2560 || r.top < edge);
+        assert_eq!(point(1254), (4432, 1392));
+        assert_eq!(point(1360), (4544, 0));
+        assert_eq!(point(1440), (4544, 0));
+        assert_eq!(launch_point(1920, 1080, |_| true), (1984, 0));
+    }
+
     #[test]
     fn corrects_repositioning_of_hidden_owned_window() {
         unsafe {
@@ -191,7 +248,12 @@ mod tests {
             );
             assert!(!w.is_null());
             assert_eq!(IsWindowVisible(w), 0);
-            let guard = Guard::watch(std::process::id()).unwrap();
+            let pid = std::process::id();
+            assert_eq!(position(w, pid, false), Some(false));
+            let mut initial = RECT::default();
+            GetWindowRect(w, &mut initial);
+            assert_eq!(initial.left, 12);
+            let guard = Guard::watch(pid).unwrap();
             let other = CreateWindowExW(
                 0,
                 class.lpszClassName,
@@ -207,8 +269,8 @@ mod tests {
                 std::ptr::null(),
             );
             assert!(!other.is_null());
-            assert!(position(other, 0).is_none());
-            assert!(position(other, std::process::id() + 1).is_none());
+            assert!(position(other, 0, true).is_none());
+            assert!(position(other, pid + 1, true).is_none());
             let mut other_bounds = RECT::default();
             let start = Instant::now();
             let mut last = Instant::now();
